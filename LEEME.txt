@@ -1,0 +1,139 @@
+========================================================================
+ GRANJA DE RENDER LOCAL - Blender / Maya
+========================================================================
+
+QUE ES
+Un PC hace de maestro (el tuyo) y el resto de la sala hace de agentes.
+El maestro reparte frames de uno en uno; cada PC pide el siguiente cuando
+termina el anterior. Si un PC es mas rapido, hace mas frames solo.
+Si un alumno apaga el PC o reinicia, su frame vuelve a la cola.
+
+No hay que instalar nada: todo corre sobre Python Embeddable.
+
+
+ESTRUCTURA
+  renderfarm\
+    python\                 <- paquete Python Embeddable (ya lo tienes)
+    maestro.py
+    panel.html              <- interfaz (editable sin tocar Python)
+    agente.py
+    escanear_red.py         <- opcional, inventario de la sala
+    INICIAR_MAESTRO.bat
+    INICIAR_AGENTE.bat
+    maestro.txt             <- IP o nombre del maestro (se rellena solo)
+    maestro_cache.txt       <- ultimo maestro encontrado (lo escribe el agente)
+    renders_terminados\     <- imagenes, una carpeta por trabajo
+    cache_software\         <- Blender descargado una vez para toda la sala
+    cache_agente\           <- escenas descargadas en cada PC
+
+
+QUE HACE EL PANEL
+  Monitor    progreso, ETA, mapa de frames, grafico de tiempos y actividad
+  Cola       agregar trabajos, reordenar, poner primero, quitar, historial
+  Equipos    estado, versiones instaladas, aporte de cada PC, pausar/reanudar
+  Galeria    miniaturas de los frames; clic abre el inspector
+
+  Inspector de frame: vista previa, equipo, duracion, tamano, error de
+  Blender/Maya y boton para reintentar ese frame.
+
+  Cola: puedes encolar varios trabajos; arrancan solos en orden cuando
+  termina el anterior. No hay que esperar mirando la pantalla.
+
+  Reintentos: "Reintentar errores" relanza solo los frames rojos.
+  Un frame concreto se relanza desde su inspector.
+
+  Pausar: boton por equipo (termina el frame actual y no pide mas) y boton
+  global "Pausar reparto" en la cabecera.
+
+  Avisos: boton "Activar avisos" para notificacion de Windows al terminar.
+  Sonido opcional en el pie de la barra lateral.
+
+  Explorador: boton "Buscar..." abre las carpetas del PC maestro y solo
+  muestra .blend, .ma y .mb. No hay que escribir rutas a mano.
+
+  Modo aplicacion: en Windows el maestro abre Edge/Chrome con --app, sin
+  barra de direcciones ni pestanas. Si no lo encuentra, abre el navegador
+  normal.
+
+
+VERSIONES Y MOTORES
+  El agente detecta todas las versiones de Blender instaladas y todas las
+  de Maya (por carpeta) y las reporta. Si eliges una version concreta, el
+  maestro solo asigna frames a equipos que la tengan; los demas quedan
+  como "Falta version" y no consumen trabajo.
+
+  Motor: "Segun la escena", Cycles o EEVEE (Blender). Maya usa Arnold.
+  Formato: "Segun la escena", PNG, JPG, EXR o EXR MultiLayer.
+
+  Descarga automatica: si eliges una version que ningun PC tiene, el
+  maestro la baja UNA sola vez a cache_software\ y cada agente la copia
+  por LAN a maxima velocidad. Nunca 25 PCs bajando 400 MB de Internet.
+  Si el PC ya la tiene instalada, no descarga nada.
+  El maestro consulta la lista real de blender.org, asi que no hay
+  versiones escritas a mano: 4.5 LTS, 5.0, 5.1, 5.2 LTS, 5.3 y las que
+  vengan despues.
+  Maya no se descarga (licencia): cada PC debe tener su version instalada.
+
+
+COMO ENCUENTRA EL MAESTRO EL AGENTE (automatico, sin configurar nada)
+  1. Variable de entorno o argumento (solo para pruebas).
+  2. maestro.txt -> si el maestro arranco antes de copiar la carpeta.
+  3. maestro_cache.txt -> el ultimo maestro que funciono en ese PC.
+  4. Broadcast UDP (puerto 8912).
+  5. El PC docente de la sala por DNS (puesto 00, 01 y 02).
+  6. Escaneo de las subredes de la sala buscando quien responde como
+     maestro en el puerto 8000 (1-3 segundos).
+  7. Si nada responde, pregunta la IP por consola y reintenta.
+
+  Al conectar guarda la direccion en maestro_cache.txt.
+
+
+USO
+1. En tu PC: doble clic en INICIAR_MAESTRO.bat
+   - Si Windows pregunta por el firewall: RED PRIVADA y Permitir.
+   - Se abre el panel (modo aplicacion) en http://localhost:8000
+   - La consola muestra la IP que usan los agentes.
+2. En cada PC de la sala: doble clic en INICIAR_AGENTE.bat
+3. En el panel, pestana Cola: "Buscar...", elige la escena, software,
+   version, motor, formato, rango y timeout. "Agregar a la cola".
+4. Sigue el progreso en Monitor y revisa resultados en Galeria.
+
+
+REGLAS IMPORTANTES
+- La escena debe estar autocontenida. En Blender:
+  File > External Data > Pack Resources (y despues guardar).
+- La escena se descarga una sola vez por PC y se reutiliza entre trabajos
+  del mismo archivo (cache por archivo, no por trabajo).
+- El agente borra el temporal de cada frame al subirlo y limpia escenas
+  viejas: no llena el disco del alumno. Tope configurable con
+  RENDERFARM_CACHE_GB (por defecto 8 GB).
+- Timeout por frame configurable al crear el trabajo. Si un nodo deja de
+  dar senal, su frame se libera en ~60 s; si el agente se reinicia, su
+  frame se libera al instante.
+- Cancelar detiene el render en los PCs en 2-4 segundos (el agente vigila
+  el trabajo y mata Blender/Maya).
+- Los frames con error no se reintentan solos: usa "Reintentar errores".
+- No hay contrasena: es una herramienta de sala, no para Internet.
+
+
+PROBLEMAS TIPICOS
+- "No encontre el maestro automaticamente": revisa firewall del maestro
+  (TCP 8000 y UDP 8912) o escribe la IP en maestro.txt.
+- "Falta version" en un equipo: no tiene esa version instalada; elige
+  Auto o instala esa version.
+- Maya no encuentra texturas: la escena debe usar rutas accesibles; el
+  agente solo recibe el archivo de escena.
+- Si el navegador muestra "Falta panel.html": ese archivo debe estar
+  junto a maestro.py.
+- Si un equipo dice "Falta version" y la descarga no arranca: ese PC no
+  tiene salida a Internet hacia blender.org, o el proxy del colegio la
+  bloquea. Copia el .zip a mano en cache_software\ del maestro.
+- Muchos PCs: el cuello de botella es la subida de imagenes por HTTP,
+  no el render. 20-30 equipos van sobrados en LAN.
+
+
+MODO DIAGNOSTICO
+RENDERFARM_SIN_UDP=1 desactiva el broadcast para probar el escaneo.
+RENDERFARM_CACHE_GB ajusta el tope de cache del agente.
+RENDERFARM_RENDER_TIMEOUT fuerza un timeout fijo (0 = el del trabajo).
+========================================================================

@@ -1,0 +1,916 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>RenderFarm</title>
+<style>
+  :root{
+    --bg:#0b0d12; --panel:#141822; --panel2:#0f1219; --line:#212836; --line2:#2c3546;
+    --ink:#e8ebf3; --muted:#8b93a7; --faint:#5b6376;
+    --accent:#4c8dff; --ok:#4ade80; --run:#fbbf24; --err:#f87171;
+    --r:10px; --r-sm:6px;
+  }
+  *{box-sizing:border-box}
+  [hidden]{display:none !important}
+  html,body{height:100%}
+  body{margin:0;background:var(--bg);color:var(--ink);
+       font:13.5px/1.5 "Segoe UI",system-ui,-apple-system,Arial,sans-serif;-webkit-font-smoothing:antialiased}
+  .num{font-variant-numeric:tabular-nums}
+  .mono{font-family:"Cascadia Mono",Consolas,"SF Mono",ui-monospace,monospace}
+  .muted{color:var(--muted)} .small{font-size:11.5px}
+  button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+  button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+  /* ---------- shell ---------- */
+  .app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+  .side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:18px;
+        padding:18px 14px;background:#0a0c11;border-right:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:10px;padding:2px 6px 0}
+  .mark{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
+        background:var(--accent);color:#08101f;font-weight:700;font-size:12px;letter-spacing:.5px}
+  .bname{font-weight:600;font-size:14px}
+  .bsub{font-size:11px;color:var(--faint)}
+  nav{display:flex;flex-direction:column;gap:2px}
+  .nav{display:flex;align-items:center;justify-content:space-between;gap:8px;
+       padding:9px 11px;border-radius:7px;color:var(--muted);font-size:13px;text-align:left;transition:background .12s,color .12s}
+  .nav:hover{background:#141a25;color:var(--ink)}
+  .nav.active{background:#1a2130;color:var(--ink);font-weight:600}
+  .badge{font-size:10.5px;color:var(--muted);background:#1e2534;border-radius:20px;padding:1px 7px}
+  .nav.active .badge{background:#2a3550;color:#bcd0ff}
+  .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;padding:0 4px}
+  .addr{font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .side-actions{display:flex;gap:6px;flex-wrap:wrap}
+
+  .main{min-width:0;padding:20px 26px 70px}
+  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
+  .head h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .head .sub{color:var(--faint);font-size:12px;margin-top:2px}
+  .head-actions{display:flex;gap:8px;flex-wrap:wrap}
+
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:0 12px;
+       border-radius:var(--r-sm);border:1px solid var(--line2);color:var(--muted);font-size:12.5px;
+       transition:background .12s,color .12s,border-color .12s;white-space:nowrap}
+  .btn:hover{background:#1a202c;color:var(--ink)}
+  .btn-primary{background:var(--accent);border-color:var(--accent);color:#08101f;font-weight:600}
+  .btn-primary:hover{background:#5f9bff;color:#08101f}
+  .btn-danger{border-color:#5b2b32;color:#ffb4b4}
+  .btn-danger:hover{background:#2a171b;color:#ffd0d0}
+  .btn-warn{border-color:#5c4a1f;color:#f8d48a}
+  .btn-sm{min-height:26px;padding:0 8px;font-size:11.5px}
+  .btn:disabled{opacity:.45;cursor:not-allowed}
+
+  /* ---------- cards / stats ---------- */
+  .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);
+         border-radius:var(--r);background:var(--panel);margin-bottom:16px;overflow:hidden}
+  .stat{padding:12px 16px;border-right:1px solid var(--line)}
+  .stat:last-child{border-right:0}
+  .stat .k{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
+  .stat .v{display:block;margin-top:2px;font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .stat .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
+
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line)}
+  .card-head h2{margin:0;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#b9c2d6}
+  .card-body{padding:16px}
+  .tag{font-size:10.5px;color:var(--muted);border:1px solid var(--line2);border-radius:20px;padding:1px 8px;margin-left:6px}
+  .tag.ok{color:#9ae6b4;border-color:#2c5b40}
+  .tag.run{color:#f8d48a;border-color:#5c4a1f}
+  .tag.err{color:#fcb3b3;border-color:#5b2b32}
+
+  /* ---------- job ---------- */
+  .job-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}
+  .job-head strong{font-size:14.5px;font-weight:600}
+  .bar{height:7px;border-radius:4px;background:#222a38;overflow:hidden;margin:12px 0 8px}
+  .bar>div{height:100%;width:0;background:var(--accent);transition:width .35s ease}
+  .job-meta{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(10px,1fr));gap:3px;margin-top:14px;max-height:110px;overflow:auto}
+  .cell{height:14px;border-radius:3px;background:#242b39;padding:0;border:0;cursor:pointer}
+  .cell:hover{outline:1px solid #6f8dc4;outline-offset:1px}
+  .cell.ok{background:var(--ok)} .cell.run{background:var(--run)} .cell.err{background:var(--err)}
+  .legend{display:flex;gap:14px;margin-top:9px;font-size:11px;color:var(--faint);flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:5px}
+  .dot{width:7px;height:7px;border-radius:2px;display:inline-block}
+  .dot.ok{background:var(--ok)} .dot.run{background:var(--run)} .dot.err{background:var(--err)} .dot.pend{background:#2a3242}
+  .job-stats{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;gap:18px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+  .job-stats b{color:var(--ink);font-weight:600}
+  .job-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+  .out{margin-top:12px;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .spark{display:block;width:100%;height:44px;margin-top:12px}
+  .spark path{fill:none;stroke:var(--accent);stroke-width:1.4;vector-effect:non-scaling-stroke}
+  .spark .area{fill:rgba(76,141,255,.10);stroke:none}
+  .spark-meta{display:flex;justify-content:space-between;font-size:10.5px;color:var(--faint);margin-top:2px}
+  .empty{padding:26px 16px;color:var(--faint);font-size:12.5px;text-align:center}
+
+  /* ---------- log ---------- */
+  .log{max-height:300px;overflow:auto;padding:6px 0}
+  .log-row{display:grid;grid-template-columns:62px 10px 1fr;gap:8px;align-items:baseline;padding:4px 16px;font-size:12px}
+  .log-row .t{color:var(--faint);font-size:11px}
+  .log-row .d{width:6px;height:6px;border-radius:50%;background:var(--faint);margin-top:5px}
+  .log-row.ok .d{background:var(--ok)} .log-row.run .d{background:var(--run)}
+  .log-row.err .d{background:var(--err)} .log-row.warn .d{background:var(--run)}
+  .log-row .m{color:#c5cddb;word-break:break-word}
+
+  /* ---------- forms ---------- */
+  .field{margin-bottom:12px}
+  .field label{display:block;font-size:11px;color:var(--muted);margin-bottom:4px}
+  .grid-2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}
+  .grid-4{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}
+  input,select{width:100%;min-height:34px;padding:7px 10px;border-radius:var(--r-sm);border:1px solid var(--line2);
+               background:var(--panel2);color:var(--ink);font:inherit;font-size:12.5px}
+  input::placeholder{color:#4c5568}
+  .hint{font-size:11px;color:var(--faint);margin-top:4px;min-height:15px}
+  .hint.ok{color:var(--ok)} .hint.err{color:var(--err)}
+  .input-row{display:flex;gap:8px}
+  .input-row input{flex:1}
+
+  /* ---------- queue ---------- */
+  .q-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;gap:10px;align-items:center;
+         padding:10px 16px;border-bottom:1px solid #1b202c}
+  .q-row:last-child{border-bottom:0}
+  .q-pos{font-size:11px;color:var(--faint);text-align:center}
+  .q-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .q-sub{font-size:11px;color:var(--faint);margin-top:1px}
+  .q-actions{display:flex;gap:4px}
+  .icon{width:26px;height:26px;border-radius:5px;border:1px solid var(--line2);color:var(--muted);font-size:12px;line-height:1}
+  .icon:hover{background:#1c2330;color:var(--ink)}
+  .icon:disabled{opacity:.3;cursor:default;background:none}
+  .hist{display:flex;justify-content:space-between;gap:10px;padding:8px 16px;border-bottom:1px solid #1b202c;font-size:12px}
+  .hist:last-child{border-bottom:0}
+
+  /* ---------- table ---------- */
+  .table-wrap{overflow-x:auto}
+  table{width:100%;border-collapse:collapse;font-size:12.5px}
+  th{text-align:left;font-weight:500;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);
+     padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:9px 16px;border-bottom:1px solid #1b202c;vertical-align:middle}
+  tr:last-child td{border-bottom:0}
+  tbody tr:hover{background:#171d27}
+  td.name{font-weight:500}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
+  .chip i{width:6px;height:6px;border-radius:50%;background:var(--faint)}
+  .chip.run{color:#f8d48a} .chip.run i{background:var(--run)}
+  .chip.ok{color:#9ae6b4} .chip.ok i{background:var(--ok)}
+  .chip.err{color:#fcb3b3} .chip.err i{background:var(--err)}
+  .chip.warn{color:#f8d48a} .chip.warn i{background:var(--run)}
+  .sw{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:4px;background:#1c2330;color:#a7b1c5;margin-right:3px}
+  .aporte{width:90px;height:5px;border-radius:3px;background:#222a38;display:inline-block;vertical-align:middle;margin-right:6px;overflow:hidden}
+  .aporte i{display:block;height:100%;background:var(--accent)}
+
+  /* ---------- galeria ---------- */
+  .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+  .thumb{position:relative;border:1px solid var(--line2);border-radius:8px;overflow:hidden;background:#0e121a;padding:0;aspect-ratio:4/3}
+  .thumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .thumb span{position:absolute;left:6px;bottom:6px;font-size:10.5px;background:rgba(6,9,14,.78);padding:1px 6px;border-radius:4px}
+  .thumb:hover{border-color:#4a6a9e}
+
+  /* ---------- drawer ---------- */
+  .drawer{position:fixed;top:0;right:0;height:100vh;width:380px;max-width:92vw;background:#12161f;border-left:1px solid var(--line2);
+          z-index:40;display:flex;flex-direction:column;box-shadow:-24px 0 48px rgba(0,0,0,.45)}
+  .dr-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
+  .dr-body{padding:16px;overflow:auto}
+  .dr-img{width:100%;border-radius:8px;border:1px solid var(--line2);background:#0a0d13;display:block}
+  .dr-rows{margin-top:14px;font-size:12.5px}
+  .dr-rows div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #1a1f2b}
+  .dr-rows span:first-child{color:var(--faint)}
+  .dr-err{margin-top:14px;background:#241419;border:1px solid #4a2029;border-radius:8px;padding:10px;
+          font-family:Consolas,monospace;font-size:11px;color:#ffb4b4;white-space:pre-wrap;max-height:180px;overflow:auto}
+
+  /* ---------- modal ---------- */
+  .modal{position:fixed;inset:0;background:rgba(4,6,10,.72);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
+  .modal-box{background:#12161f;border:1px solid var(--line2);border-radius:10px;width:min(680px,96vw);max-height:82vh;display:flex;flex-direction:column}
+  .mb-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .mb-path{flex:1;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mb-list{overflow:auto;padding:6px 0}
+  .mb-item{display:flex;width:100%;align-items:center;gap:9px;padding:8px 14px;font-size:12.5px;text-align:left}
+  .mb-item:hover{background:#1a212d}
+  .mb-item .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .mb-item .sz{color:var(--faint);font-size:11px}
+  .mb-dir{color:#9db8e8}
+  .mb-foot{padding:10px 14px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
+
+  .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,14px);opacity:0;pointer-events:none;
+         background:#1a2130;border:1px solid var(--line2);border-radius:8px;padding:9px 15px;font-size:12.5px;
+         box-shadow:0 12px 30px rgba(0,0,0,.45);transition:opacity .18s,transform .18s;max-width:min(560px,92vw);z-index:60}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.err{border-color:#5b2b32;color:#ffc9c9}
+  .toast.ok{border-color:#2c5b40;color:#c6f6d5}
+
+  @media (max-width:1000px){
+    .app{grid-template-columns:1fr}
+    .side{position:static;height:auto;flex-direction:row;align-items:center;gap:12px;padding:10px 14px;overflow-x:auto}
+    nav{flex-direction:row;gap:4px}
+    .nav{padding:7px 10px;white-space:nowrap}
+    .side-foot{margin:0;flex-direction:row;align-items:center}
+    .brand{min-width:auto}
+    .bsub,.addr{display:none}
+    .main{padding:16px}
+    .stats{grid-template-columns:repeat(2,1fr)}
+    .stat:nth-child(2){border-right:0}
+    .stat:nth-child(1),.stat:nth-child(2){border-bottom:1px solid var(--line)}
+    .grid-3,.grid-4{grid-template-columns:1fr 1fr}
+  }
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <div class="mark">RF</div>
+      <div><div class="bname">RenderFarm</div><div class="bsub">Blender · Maya</div></div>
+    </div>
+    <nav>
+      <button class="nav active" data-v="monitor"><span>Monitor</span></button>
+      <button class="nav" data-v="cola"><span>Cola</span><i class="badge" id="b_cola">0</i></button>
+      <button class="nav" data-v="equipos"><span>Equipos</span><i class="badge" id="b_eq">0</i></button>
+      <button class="nav" data-v="galeria"><span>Galería</span></button>
+    </nav>
+    <div class="side-foot">
+      <div class="addr mono" id="dir">—</div>
+      <div class="side-actions">
+        <button class="btn btn-sm" onclick="copiarDir()">Copiar IP</button>
+        <button class="btn btn-sm" id="btn_avisos" onclick="pedirAvisos()">Activar avisos</button>
+        <button class="btn btn-sm" id="btn_sonido" onclick="toggleSonido()">Sonido: off</button>
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="head">
+      <div>
+        <h1 id="titulo">Monitor</h1>
+        <div class="sub" id="subtitulo">Estado en vivo de la granja</div>
+      </div>
+      <div class="head-actions">
+        <button class="btn" onclick="abrirCarpeta()">Abrir carpeta</button>
+        <button class="btn" id="btn_pausa" onclick="togglePausa()">Pausar reparto</button>
+      </div>
+    </header>
+
+    <!-- MONITOR -->
+    <section id="v-monitor">
+      <div class="stats">
+        <div class="stat"><span class="k">Frames listos</span><span class="v num" id="m_listos">—</span></div>
+        <div class="stat"><span class="k">En proceso</span><span class="v num" id="m_proc">—</span></div>
+        <div class="stat"><span class="k">Errores</span><span class="v num" id="m_err">—</span></div>
+        <div class="stat"><span class="k">Restante</span><span class="v num" id="m_eta">—</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <h2>Trabajo</h2>
+          <span id="j_tags"></span>
+        </div>
+        <div class="card-body" id="j_body">
+          <div class="empty" id="j_vacio">Sin trabajos. Agrega una escena desde la pestaña Cola.</div>
+          <div id="j_prog" hidden>
+            <div class="job-head"><strong id="j_nombre">—</strong><span class="muted small" id="j_rango"></span></div>
+            <div class="bar"><div id="j_bar"></div></div>
+            <div class="job-meta"><span id="j_pct" aria-live="polite">0%</span><span id="j_detalle"></span></div>
+            <div class="strip" id="strip"></div>
+            <div class="legend">
+              <span><i class="dot ok"></i>Listo</span><span><i class="dot run"></i>Renderizando</span>
+              <span><i class="dot pend"></i>En cola</span><span><i class="dot err"></i>Error</span>
+            </div>
+            <svg class="spark" id="spark" viewBox="0 0 300 44" preserveAspectRatio="none"></svg>
+            <div class="spark-meta"><span id="spark_l"></span><span id="spark_r"></span></div>
+            <div class="job-stats" id="j_stats"></div>
+            <div class="job-actions">
+              <button class="btn btn-danger" id="btn_cancelar" onclick="cancelar()">Cancelar</button>
+              <button class="btn btn-warn" id="btn_retry" onclick="reintentarErrores()">Reintentar errores</button>
+              <button class="btn" id="btn_galeria" onclick="irGaleria()">Ver galería</button>
+            </div>
+            <div class="out mono" id="j_salida"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Actividad</h2><span class="muted small">en vivo</span></div>
+        <div class="log" id="log"><div class="empty">Sin eventos todavía.</div></div>
+      </div>
+    </section>
+
+    <!-- COLA -->
+    <section id="v-cola" hidden>
+      <div class="card">
+        <div class="card-head"><h2>Nuevo trabajo</h2><span class="muted small">se suma a la cola</span></div>
+        <div class="card-body">
+          <div class="field">
+            <label for="f_archivo">Escena (.blend / .ma / .mb)</label>
+            <div class="input-row">
+              <input id="f_archivo" placeholder="C:\ruta\escena.blend" autocomplete="off" spellcheck="false">
+              <button class="btn" onclick="abrirExplorador()">Buscar…</button>
+            </div>
+            <div class="hint" id="f_val"></div>
+          </div>
+          <div class="grid-4">
+            <div class="field">
+              <label for="f_software">Software</label>
+              <select id="f_software" onchange="cambiarSoftware()">
+                <option value="blender">Blender</option>
+                <option value="maya">Maya</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f_version">Versión</label>
+              <select id="f_version"></select>
+            </div>
+            <div class="field">
+              <label for="f_motor">Motor</label>
+              <select id="f_motor">
+                <option value="auto">Según la escena</option>
+                <option value="cycles">Cycles</option>
+                <option value="eevee">EEVEE</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f_formato">Formato</label>
+              <select id="f_formato">
+                <option value="auto">Según la escena</option>
+                <option value="png">PNG</option>
+                <option value="jpg">JPG</option>
+                <option value="exr">EXR</option>
+                <option value="exr_multi">EXR MultiLayer</option>
+              </select>
+            </div>
+          </div>
+          <div class="grid-4">
+            <div class="field"><label for="f_inicio">Desde frame</label><input id="f_inicio" type="number" value="1" min="0"></div>
+            <div class="field"><label for="f_fin">Hasta frame</label><input id="f_fin" type="number" value="10" min="0"></div>
+            <div class="field"><label for="f_timeout">Timeout por frame (s)</label><input id="f_timeout" type="number" value="900" min="30"></div>
+            <div class="field" style="display:flex;align-items:flex-end">
+              <button class="btn btn-primary" style="width:100%" id="f_enviar" onclick="encolar()">Agregar a la cola</button>
+            </div>
+          </div>
+          <div class="hint" id="f_aviso"></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>En cola</h2><span class="muted small" id="cola_hint"></span></div>
+        <div id="cola_lista"><div class="empty">La cola está vacía.</div></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head"><h2>Historial</h2></div>
+        <div id="hist_lista"><div class="empty">Todavía no hay trabajos terminados.</div></div>
+      </div>
+    </section>
+
+    <!-- EQUIPOS -->
+    <section id="v-equipos" hidden>
+      <div class="card">
+        <div class="card-head"><h2>Equipos conectados</h2><span class="muted small" id="eq_hint"></span></div>
+        <div class="table-wrap" id="eq_wrap" hidden>
+          <table>
+            <thead><tr><th>Equipo</th><th>IP</th><th>CPU</th><th>GPU</th><th>Versiones</th><th>Estado</th><th>Aporte</th><th></th></tr></thead>
+            <tbody id="eq_body"></tbody>
+          </table>
+        </div>
+        <div class="empty" id="eq_vacio">Aún no hay agentes. Abre INICIAR_AGENTE.bat en los PC de la sala.</div>
+      </div>
+    </section>
+
+    <!-- GALERIA -->
+    <section id="v-galeria" hidden>
+      <div class="card">
+        <div class="card-head">
+          <h2>Resultados</h2>
+          <select id="gal_sel" style="width:auto;min-width:220px" onchange="cambiarGaleria(this.value)"></select>
+        </div>
+        <div class="card-body">
+          <div class="gal" id="gal_grid"></div>
+          <div class="empty" id="gal_vacio">Todavía no hay frames terminados en este trabajo.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- inspector de frame -->
+<aside class="drawer" id="drawer" hidden>
+  <div class="dr-head">
+    <strong id="dr_title">Frame</strong>
+    <button class="icon" onclick="cerrarDrawer()">✕</button>
+  </div>
+  <div class="dr-body">
+    <img class="dr-img" id="dr_img" alt="Render del frame" hidden>
+    <div class="dr-rows" id="dr_rows"></div>
+    <div class="dr-err" id="dr_err" hidden></div>
+    <div class="job-actions">
+      <button class="btn" id="dr_retry" onclick="reintentarFrame()">Reintentar este frame</button>
+      <button class="btn" id="dr_open" onclick="abrirFrameGrande()">Abrir imagen</button>
+    </div>
+  </div>
+</aside>
+
+<!-- explorador de archivos -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-box">
+    <div class="mb-head">
+      <button class="icon" onclick="explorar('')">⌂</button>
+      <div class="mb-path mono" id="mb_ruta">—</div>
+      <button class="icon" onclick="cerrarExplorador()">✕</button>
+    </div>
+    <div class="mb-list" id="mb_lista"></div>
+    <div class="mb-foot">
+      <span class="muted small">Solo se muestran .blend, .ma y .mb</span>
+      <button class="btn" onclick="cerrarExplorador()">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script>
+var S = { vista:'monitor', datos:null, stripKey:'', celdas:[], galJob:'', galKey:'',
+          eqKey:'', colaKey:'', histKey:'', drJob:'', drFrame:0, sonido:false, notificados:{} };
+var $ = function(id){ return document.getElementById(id); };
+
+function esc(s){
+  return String(s === null || s === undefined ? '' : s).replace(/[&<>"]/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];
+  });
+}
+function aviso(txt, tipo){
+  var t = $('toast');
+  t.textContent = txt; t.className = 'toast show ' + (tipo || '');
+  clearTimeout(t._tm); t._tm = setTimeout(function(){ t.className = 'toast'; }, 4200);
+}
+function fmtSeg(s){
+  if(!s || s <= 0) return '—';
+  s = Math.round(s);
+  if(s < 60) return s + ' s';
+  var m = Math.floor(s/60), h = Math.floor(m/60);
+  if(h > 0) return h + ' h ' + (m%60) + ' min';
+  return m + ' min';
+}
+function fmtReloj(s){
+  if(!s || s < 0) return '—';
+  s = Math.round(s);
+  var m = Math.floor(s/60), h = Math.floor(m/60);
+  if(h > 0) return h + ' h ' + String(m%60).padStart(2,'0') + ' min';
+  return m + ':' + String(s%60).padStart(2,'0');
+}
+function fmtBytes(b){
+  if(!b) return '—';
+  if(b > 1073741824) return (b/1073741824).toFixed(1) + ' GB';
+  if(b > 1048576) return (b/1048576).toFixed(1) + ' MB';
+  return Math.round(b/1024) + ' KB';
+}
+function hora(ts){
+  return new Date(ts*1000).toLocaleTimeString('es-CL',{hour12:false});
+}
+
+/* ---------------- navegacion ---------------- */
+document.querySelectorAll('.nav').forEach(function(b){
+  b.addEventListener('click', function(){ irVista(b.dataset.v); });
+});
+function irVista(v){
+  S.vista = v;
+  document.querySelectorAll('.nav').forEach(function(b){ b.classList.toggle('active', b.dataset.v === v); });
+  ['monitor','cola','equipos','galeria'].forEach(function(x){ $('v-'+x).hidden = (x !== v); });
+  var t = {monitor:['Monitor','Estado en vivo de la granja'], cola:['Cola de trabajos','Escenas esperando turno'],
+           equipos:['Equipos','Nodos de la sala'], galeria:['Galería','Frames renderizados']}[v];
+  $('titulo').textContent = t[0]; $('subtitulo').textContent = t[1];
+  if(S.datos) pintar(S.datos);
+}
+function irGaleria(){
+  if(S.datos && S.datos.trabajo) S.galJob = S.datos.trabajo.id;
+  else if(S.datos && S.datos.ultimo) S.galJob = S.datos.ultimo.id;
+  S.galKey = '';
+  irVista('galeria');
+}
+
+/* ---------------- render general ---------------- */
+function pintar(d){
+  S.datos = d;
+  $('dir').textContent = d.mi_ip + ':' + d.puerto;
+  $('b_cola').textContent = d.cola.length;
+  $('b_eq').textContent = d.nodos.length;
+  $('btn_pausa').textContent = d.pausado ? 'Reanudar reparto' : 'Pausar reparto';
+  $('btn_pausa').className = 'btn' + (d.pausado ? ' btn-warn' : '');
+  pintarMonitor(d);
+  pintarLog(d);
+  if(S.vista === 'cola') pintarCola(d);
+  if(S.vista === 'equipos') pintarEquipos(d);
+  if(S.vista === 'galeria') pintarGaleria(d);
+  revisarFin(d);
+  llenarVersiones(d);
+}
+
+function pintarMonitor(d){
+  var t = d.trabajo || d.ultimo;
+  var activo = !!d.trabajo;
+  $('j_vacio').hidden = !!t;
+  $('j_prog').hidden = !t;
+  if(!t){
+    $('m_listos').textContent = '—'; $('m_proc').textContent = '—';
+    $('m_err').textContent = '—'; $('m_eta').textContent = '—';
+    $('j_tags').innerHTML = '';
+    return;
+  }
+  $('m_listos').innerHTML = t.completados + '<small>/ ' + t.total + '</small>';
+  $('m_proc').textContent = t.en_proceso;
+  $('m_err').textContent = t.errores;
+  $('m_eta').textContent = t.terminado ? 'listo' : fmtSeg(t.eta);
+
+  var tags = '<span class="tag">' + esc(t.software.toUpperCase()) + ' ' + esc(t.version) + '</span>';
+  if(t.motor !== 'auto') tags += '<span class="tag">' + esc(t.motor) + '</span>';
+  if(t.formato !== 'auto') tags += '<span class="tag">' + esc(t.formato) + '</span>';
+  if(t.cancelado) tags += '<span class="tag err">cancelado</span>';
+  else if(!activo) tags += '<span class="tag ok">terminado</span>';
+  $('j_tags').innerHTML = tags;
+
+  $('j_nombre').textContent = t.archivo;
+  $('j_rango').textContent = 'frames ' + t.rango[0] + '–' + t.rango[1] + (activo ? '' : ' · último trabajo');
+  var pct = t.total ? Math.round(((t.completados + t.errores)/t.total)*100) : 0;
+  $('j_bar').style.width = pct + '%';
+  $('j_bar').style.background = t.cancelado ? 'var(--err)' : (t.terminado ? (t.errores ? 'var(--err)' : 'var(--ok)') : 'var(--accent)');
+  $('j_pct').textContent = pct + '%  ·  ' + t.completados + ' de ' + t.total + ' frames';
+  $('j_detalle').textContent = activo
+    ? (t.en_proceso ? 'renderizando ' + t.en_proceso_detalle.map(function(x){ return 'f' + x.frame + ' en ' + x.nodo; }).join(' · ') : 'esperando equipos')
+    : 'promedio ' + fmtSeg(t.promedio) + ' por frame';
+
+  $('j_stats').innerHTML =
+    '<span>Promedio <b>' + fmtSeg(t.promedio) + '</b></span>' +
+    '<span>Transcurrido <b>' + fmtReloj(t.transcurrido) + '</b></span>' +
+    '<span>Velocidad <b>' + (t.velocidad ? t.velocidad.toFixed(1) + ' f/min' : '—') + '</b></span>' +
+    '<span>Timeout <b>' + fmtSeg(t.timeout) + '</b></span>';
+  $('j_salida').textContent = t.salida;
+
+  $('btn_cancelar').hidden = !activo;
+  $('btn_retry').hidden = !(t.errores > 0);
+  $('btn_retry').textContent = 'Reintentar ' + (t.errores === 1 ? '1 error' : t.errores + ' errores');
+
+  pintarStrip(t);
+  pintarSpark(t);
+}
+
+function pintarStrip(t){
+  var key = t.id + ':' + t.frames.length;
+  if(S.stripKey !== key){
+    S.stripKey = key;
+    var html = '';
+    for(var i=0;i<t.frames.length;i++){
+      html += '<button class="cell" data-f="' + t.frames[i][0] + '" title="Frame ' + t.frames[i][0] + '"></button>';
+    }
+    $('strip').innerHTML = html;
+    S.celdas = Array.prototype.slice.call($('strip').children);
+    S.celdas.forEach(function(c){
+      c.addEventListener('click', function(){ abrirDrawer(t.id, parseInt(c.dataset.f,10)); });
+    });
+    S.framesPrev = null;
+  }
+  if(!S.celdas.length) return;
+  for(var j=0;j<t.frames.length;j++){
+    var f = t.frames[j], c = S.celdas[j];
+    var clase = f[1] === 'ok' ? 'cell ok' : f[1] === 'run' ? 'cell run' : f[1] === 'err' ? 'cell err' : 'cell';
+    if(c.className !== clase) c.className = clase;
+    var tit = 'Frame ' + f[0] + (f[2] ? ' · ' + f[2] : '') + (f[1] === 'err' ? ' · error' : '');
+    if(c.title !== tit) c.title = tit;
+  }
+}
+
+function pintarSpark(t){
+  var datos = (t.spark || []).slice(-120);
+  if(datos.length < 2){ $('spark').innerHTML = ''; $('spark_l').textContent = ''; $('spark_r').textContent = ''; return; }
+  var max = Math.max.apply(null, datos), min = Math.min.apply(null, datos);
+  var rango = Math.max(0.1, max - min);
+  var n = datos.length;
+  var pts = datos.map(function(v,i){
+    var x = (i/(n-1))*300;
+    var y = 40 - ((v - min)/rango)*34;
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  });
+  var d = 'M' + pts.join(' L');
+  var area = d + ' L300,44 L0,44 Z';
+  $('spark').innerHTML = '<path class="area" d="' + area + '"></path><path d="' + d + '"></path>';
+  $('spark_l').textContent = 'min ' + min.toFixed(1) + ' s';
+  $('spark_r').textContent = 'max ' + max.toFixed(1) + ' s · últimos ' + n + ' frames';
+}
+
+function pintarLog(d){
+  var ev = d.eventos || [];
+  if(!ev.length) return;
+  var key = ev.length + ':' + (ev[ev.length-1].t || 0);
+  if(key === S.logKey) return;
+  S.logKey = key;
+  var caja = $('log');
+  var abajo = caja.scrollTop + caja.clientHeight >= caja.scrollHeight - 30;
+  caja.innerHTML = ev.slice().reverse().map(function(e){
+    return '<div class="log-row ' + esc(e.nivel) + '">' +
+      '<span class="t mono">' + hora(e.t) + '</span><span class="d"></span>' +
+      '<span class="m">' + esc(e.texto) + '</span></div>';
+  }).join('');
+  if(abajo) caja.scrollTop = 0;
+}
+
+/* ---------------- cola ---------------- */
+function pintarCola(d){
+  var key = d.cola.map(function(j){ return j.id; }).join(',');
+  if(key !== S.colaKey){
+    S.colaKey = key;
+    if(!d.cola.length){
+      $('cola_lista').innerHTML = '<div class="empty">La cola está vacía.</div>';
+    }else{
+      $('cola_lista').innerHTML = d.cola.map(function(j, i){
+        return '<div class="q-row">' +
+          '<div class="q-pos num">' + (i+1) + '</div>' +
+          '<div><div class="q-name">' + esc(j.archivo) + '</div>' +
+          '<div class="q-sub">' + esc(j.software) + ' ' + esc(j.version) + ' · frames ' + j.rango[0] + '–' + j.rango[1] + ' · ' + j.total + ' frames</div></div>' +
+          '<div class="q-sub">hace ' + fmtReloj(j.creado || 0) + '</div>' +
+          '<div class="q-actions">' +
+            '<button class="icon" title="Subir"' + (i === 0 ? ' disabled' : ' onclick="moverCola(\'' + j.id + '\',\'up\')"') + '>↑</button>' +
+            '<button class="icon" title="Bajar"' + (i === d.cola.length - 1 ? ' disabled' : ' onclick="moverCola(\'' + j.id + '\',\'down\')"') + '>↓</button>' +
+            '<button class="icon" title="Primero"' + (i === 0 ? ' disabled' : ' onclick="moverCola(\'' + j.id + '\',\'top\')"') + '>⤒</button>' +
+            '<button class="icon" title="Quitar" onclick="quitarCola(\'' + j.id + '\')">✕</button>' +
+          '</div></div>';
+      }).join('');
+    }
+  }
+  $('cola_hint').textContent = d.cola.length ? d.cola.length + ' esperando' : '';
+
+  var hkey = d.historial.map(function(j){ return j.id + ':' + j.completados; }).join(',');
+  if(hkey !== S.histKey){
+    S.histKey = hkey;
+    $('hist_lista').innerHTML = d.historial.length ? d.historial.map(function(j){
+      return '<div class="hist"><span>' + esc(j.archivo) + '</span>' +
+        '<span class="muted">' + esc(j.software) + ' · ' + j.completados + '/' + j.total +
+        (j.errores ? ' · <span style="color:#f87171">' + j.errores + ' err</span>' : '') + '</span></div>';
+    }).join('') : '<div class="empty">Todavía no hay trabajos terminados.</div>';
+  }
+}
+
+function moverCola(id, dir){ post('/cola_mover', {id:id, dir:dir}).then(refrescar); }
+function quitarCola(id){ post('/cola_eliminar', {id:id}).then(function(t){ aviso(t,'ok'); refrescar(); }); }
+
+function cambiarSoftware(){
+  llenarVersiones(S.datos);
+  var maya = $('f_software').value === 'maya';
+  $('f_motor').disabled = maya;
+  if(maya){ $('f_motor').value = 'auto'; }
+  $('f_aviso').textContent = maya ? 'Maya usa Arnold y la versión instalada del nodo.' : '';
+}
+function llenarVersiones(d){
+  if(!d) return;
+  var sw = $('f_software').value;
+  var lista = (d.versiones && d.versiones[sw]) || [];
+  var sel = $('f_version'), actual = sel.value || 'auto';
+  var opts = '<option value="auto">Auto (la que haya)</option>';
+  lista.forEach(function(v){ opts += '<option value="' + esc(v) + '">' + esc(v) + '</option>'; });
+  if(sel.innerHTML !== opts){
+    sel.innerHTML = opts;
+    sel.value = lista.indexOf(actual) >= 0 ? actual : 'auto';
+  }
+}
+
+function validarRuta(){
+  var v = $('f_archivo').value.trim().replace(/^"|"$/g,'');
+  var h = $('f_val');
+  if(!v){ h.textContent = ''; h.className = 'hint'; return; }
+  fetch('/validar?ruta=' + encodeURIComponent(v)).then(function(r){ return r.json(); }).then(function(d){
+    if(d.existe){ h.textContent = 'Escena encontrada · ' + fmtBytes(d.tamano) + ' · ' + d.tipo.toUpperCase(); h.className = 'hint ok'; }
+    else { h.textContent = 'No existe esa ruta en este PC.'; h.className = 'hint err'; }
+  }).catch(function(){});
+}
+
+function encolar(){
+  var payload = {
+    archivo: $('f_archivo').value.trim().replace(/^"|"$/g,''),
+    software: $('f_software').value,
+    version: $('f_version').value,
+    motor: $('f_motor').value,
+    formato: $('f_formato').value,
+    inicio: parseInt($('f_inicio').value,10),
+    fin: parseInt($('f_fin').value,10),
+    timeout: parseInt($('f_timeout').value,10) || 900
+  };
+  if(!payload.archivo){ aviso('Escribe o busca la escena','err'); return; }
+  if(isNaN(payload.inicio) || isNaN(payload.fin) || payload.fin < payload.inicio){ aviso('Rango de frames inválido','err'); return; }
+  $('f_enviar').disabled = true;
+  post('/nuevo_trabajo', payload).then(function(t){
+    $('f_enviar').disabled = false;
+    aviso(t, t.indexOf('ERROR') === 0 ? 'err' : 'ok');
+    refrescar(); irVista('cola');
+  });
+}
+
+/* ---------------- equipos ---------------- */
+function pintarEquipos(d){
+  var key = JSON.stringify(d.nodos.map(function(n){ return [n.hostname,n.estado,n.frames,n.pausado,n.blenders,n.mayas,n.ip]; }));
+  if(key === S.eqKey) return;
+  S.eqKey = key;
+  $('eq_wrap').hidden = d.nodos.length === 0;
+  $('eq_vacio').hidden = d.nodos.length > 0;
+  $('eq_hint').textContent = d.nodos.length + (d.nodos.length === 1 ? ' conectado' : ' conectados');
+  $('eq_body').innerHTML = d.nodos.map(function(n){
+    var chip = n.estado === 'renderizando' ? '<span class="chip run"><i></i>Renderizando</span>'
+      : n.estado === 'sin_version' ? '<span class="chip err"><i></i>Falta versión</span>'
+      : n.estado === 'pausado' ? '<span class="chip warn"><i></i>Pausado</span>'
+      : n.estado === 'desconectado' ? '<span class="chip"><i></i>Desconectado</span>'
+      : '<span class="chip ok"><i></i>Listo</span>';
+    var ver = (n.blenders||[]).map(function(v){ return '<span class="sw">B ' + esc(v) + '</span>'; }).join('')
+            + (n.mayas||[]).map(function(v){ return '<span class="sw">M ' + esc(v) + '</span>'; }).join('');
+    return '<tr>' +
+      '<td class="name">' + esc(n.hostname) + '</td>' +
+      '<td class="mono">' + esc(n.ip || '—') + '</td>' +
+      '<td class="num">' + esc(n.cpu) + '</td>' +
+      '<td>' + esc(n.gpu) + '</td>' +
+      '<td>' + (ver || '<span class="muted">—</span>') + '</td>' +
+      '<td>' + chip + '</td>' +
+      '<td><span class="aporte"><i style="width:' + n.aporte + '%"></i></span><span class="num small muted">' + n.frames + '</span></td>' +
+      '<td><button class="btn btn-sm" onclick="pausarNodo(\'' + esc(n.hostname) + '\',' + (n.pausado ? 'false' : 'true') + ')">' +
+        (n.pausado ? 'Reanudar' : 'Pausar') + '</button></td></tr>';
+  }).join('');
+}
+function pausarNodo(h, p){ post('/nodo_pausa', {hostname:h, pausado:p}).then(refrescar); }
+
+/* ---------------- galeria ---------------- */
+function pintarGaleria(d){
+  var trabajos = [];
+  if(d.trabajo) trabajos.push({id:d.trabajo.id, nombre:d.trabajo.archivo + ' (en curso)'});
+  if(d.ultimo) trabajos.push({id:d.ultimo.id, nombre:d.ultimo.archivo + ' (último)'});
+  (d.historial||[]).forEach(function(j){ trabajos.push({id:j.id, nombre:j.archivo}); });
+  var sel = $('gal_sel');
+  var opt = trabajos.map(function(j){ return '<option value="' + esc(j.id) + '">' + esc(j.nombre) + '</option>'; }).join('');
+  if(sel.innerHTML !== opt){ sel.innerHTML = opt; }
+  if(!S.galJob && trabajos.length) S.galJob = trabajos[0].id;
+  if(S.galJob) sel.value = S.galJob;
+
+  var t = null;
+  if(d.trabajo && d.trabajo.id === S.galJob) t = d.trabajo;
+  else if(d.ultimo && d.ultimo.id === S.galJob) t = d.ultimo;
+  if(!t) return;
+  var listos = t.frames.filter(function(f){ return f[3] === 1; });
+  var key = t.id + ':' + listos.length;
+  if(key === S.galKey) return;
+  S.galKey = key;
+  $('gal_vacio').hidden = listos.length > 0;
+  $('gal_grid').innerHTML = listos.map(function(f){
+    return '<button class="thumb" onclick="abrirDrawer(\'' + t.id + '\',' + f[0] + ')">' +
+      '<img loading="lazy" src="/frame?job_id=' + encodeURIComponent(t.id) + '&frame=' + f[0] + '&v=' + Math.round(t.completados) + '" alt="Frame ' + f[0] + '">' +
+      '<span>f ' + f[0] + '</span></button>';
+  }).join('');
+}
+function cambiarGaleria(id){ S.galJob = id; S.galKey = ''; pintarGaleria(S.datos); }
+
+/* ---------------- drawer ---------------- */
+function abrirDrawer(jobId, frame){
+  S.drJob = jobId; S.drFrame = frame;
+  $('drawer').hidden = false;
+  $('dr_title').textContent = 'Frame ' + frame;
+  $('dr_img').hidden = true;
+  $('dr_err').hidden = true;
+  $('dr_rows').innerHTML = '<div><span>Cargando…</span><span></span></div>';
+  fetch('/frame_info?job_id=' + encodeURIComponent(jobId) + '&frame=' + frame)
+    .then(function(r){ return r.json(); }).then(function(d){
+      var est = {completado:'Listo', error:'Error', en_proceso:'Renderizando', pendiente:'En cola'}[d.estado] || d.estado;
+      $('dr_rows').innerHTML =
+        '<div><span>Estado</span><span>' + esc(est) + '</span></div>' +
+        '<div><span>Equipo</span><span>' + esc(d.nodo || '—') + '</span></div>' +
+        '<div><span>Duración</span><span>' + (d.duracion ? d.duracion + ' s' : '—') + '</span></div>' +
+        '<div><span>Archivo</span><span class="mono small">' + esc(d.archivo || '—') + '</span></div>' +
+        '<div><span>Tamaño</span><span>' + fmtBytes(d.tamano) + '</span></div>';
+      if(d.tamano){
+        var img = $('dr_img');
+        img.src = '/frame?job_id=' + encodeURIComponent(jobId) + '&frame=' + frame + '&v=' + Date.now();
+        img.hidden = false;
+        $('dr_open').hidden = false;
+      } else { $('dr_open').hidden = true; }
+      if(d.detalle){ $('dr_err').textContent = d.detalle; $('dr_err').hidden = false; }
+      $('dr_retry').hidden = d.estado === 'completado';
+    }).catch(function(){ $('dr_rows').innerHTML = '<div><span>No pude leer el frame</span></div>'; });
+}
+function cerrarDrawer(){ $('drawer').hidden = true; }
+function abrirFrameGrande(){
+  window.open('/frame?job_id=' + encodeURIComponent(S.drJob) + '&frame=' + S.drFrame + '&v=' + Date.now(), '_blank');
+}
+function reintentarFrame(){
+  post('/reintentar', {job_id:S.drJob, frames:[S.drFrame]}).then(function(t){
+    aviso(t,'ok'); cerrarDrawer(); refrescar();
+  });
+}
+function reintentarErrores(){
+  var t = S.datos && (S.datos.trabajo || S.datos.ultimo);
+  if(!t) return;
+  post('/reintentar', {job_id:t.id}).then(function(x){ aviso(x,'ok'); refrescar(); });
+}
+
+/* ---------------- acciones ---------------- */
+function post(url, datos){
+  return fetch(url, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(datos || {})})
+    .then(function(r){ return r.text(); });
+}
+function cancelar(){
+  var t = S.datos && S.datos.trabajo;
+  if(!t) return;
+  if(!confirm('Cancelar el trabajo "' + t.archivo + '"? Los equipos detendrán el render actual.')) return;
+  post('/cancelar_trabajo', {id:t.id}).then(function(x){ aviso(x,'ok'); refrescar(); });
+}
+function abrirCarpeta(){
+  var t = S.datos && (S.datos.trabajo || S.datos.ultimo);
+  post('/abrir_carpeta', {job_id: t ? t.id : ''}).then(function(x){ aviso(x, x.indexOf('No pude') === 0 ? 'err' : 'ok'); });
+}
+function copiarDir(){
+  var txt = $('dir').textContent;
+  if(navigator.clipboard){ navigator.clipboard.writeText(txt).then(function(){ aviso('Copiado: ' + txt,'ok'); }); }
+  else aviso(txt);
+}
+function togglePausa(){
+  var p = !(S.datos && S.datos.pausado);
+  post('/pausar', {pausado:p}).then(function(t){ aviso(t,'ok'); refrescar(); });
+}
+
+/* ---------------- avisos ---------------- */
+function pedirAvisos(){
+  if(!('Notification' in window)){ aviso('Este navegador no soporta notificaciones','err'); return; }
+  Notification.requestPermission().then(function(p){
+    $('btn_avisos').textContent = p === 'granted' ? 'Avisos: on' : 'Avisos: bloqueados';
+    if(p === 'granted') aviso('Avisos activados','ok');
+  });
+}
+function toggleSonido(){
+  S.sonido = !S.sonido;
+  localStorage.setItem('rf_sonido', S.sonido ? '1' : '0');
+  $('btn_sonido').textContent = 'Sonido: ' + (S.sonido ? 'on' : 'off');
+}
+function beep(){
+  if(!S.sonido) return;
+  try{
+    var ctx = new (window.AudioContext || window.webkitAudioContext)();
+    var o = ctx.createOscillator(), g = ctx.createGain();
+    o.frequency.value = 880; o.type = 'sine'; g.gain.value = 0.04;
+    o.connect(g); g.connect(ctx.destination); o.start();
+    setTimeout(function(){ o.stop(); ctx.close(); }, 140);
+  }catch(e){}
+}
+function revisarFin(d){
+  var t = d.trabajo || d.ultimo;
+  if(!t || !t.terminado) return;
+  if(S.notificados[t.id]) return;
+  S.notificados[t.id] = true;
+  if(t.completados === 0) return;
+  var texto = t.archivo + ': ' + t.completados + '/' + t.total + ' frames' + (t.errores ? ' · ' + t.errores + ' errores' : '');
+  beep();
+  if('Notification' in window && Notification.permission === 'granted'){
+    try{ new Notification('Render terminado', {body:texto}); }catch(e){}
+  }
+  aviso('Render terminado · ' + texto, 'ok');
+}
+
+/* ---------------- explorador ---------------- */
+function abrirExplorador(){
+  $('modal').hidden = false;
+  explorar($('f_archivo').value.trim() || '');
+}
+function cerrarExplorador(){ $('modal').hidden = true; }
+function explorar(ruta){
+  fetch('/explorar?ruta=' + encodeURIComponent(ruta)).then(function(r){ return r.json(); }).then(function(d){
+    if(d.error){ aviso(d.error,'err'); return; }
+    $('mb_ruta').textContent = d.ruta;
+    var html = '';
+    if(d.padre){ html += '<button class="mb-item mb-dir" onclick="explorar(\'' + esc(d.padre).replace(/\\/g,'\\\\') + '\')"><span class="nm">..</span></button>'; }
+    (d.unidades||[]).forEach(function(u){
+      html += '<button class="mb-item mb-dir" onclick="explorar(\'' + esc(u).replace(/\\/g,'\\\\') + '\')"><span class="nm">' + esc(u) + '</span></button>';
+    });
+    d.dirs.forEach(function(nombre){
+      var rutaHija = d.ruta.replace(/[\\/]+$/,'') + (d.ruta.indexOf('\\') >= 0 ? '\\' : '/') + nombre;
+      html += '<button class="mb-item mb-dir" onclick="explorar(\'' + esc(rutaHija).replace(/\\/g,'\\\\') + '\')"><span class="nm">' + esc(nombre) + '</span></button>';
+    });
+    d.archivos.forEach(function(a){
+      var completa = d.ruta.replace(/[\\/]+$/,'') + (d.ruta.indexOf('\\') >= 0 ? '\\' : '/') + a.nombre;
+      html += '<button class="mb-item" onclick="elegirArchivo(\'' + esc(completa).replace(/\\/g,'\\\\') + '\')">' +
+        '<span class="nm">' + esc(a.nombre) + '</span><span class="sz">' + fmtBytes(a.tamano) + '</span></button>';
+    });
+    if(!d.dirs.length && !d.archivos.length) html += '<div class="empty">Carpeta vacía.</div>';
+    $('mb_lista').innerHTML = html;
+  }).catch(function(e){ aviso('No pude leer la carpeta','err'); });
+}
+function elegirArchivo(ruta){
+  $('f_archivo').value = ruta;
+  cerrarExplorador();
+  validarRuta();
+}
+
+/* ---------------- arranque ---------------- */
+$('f_archivo').addEventListener('blur', validarRuta);
+$('f_archivo').addEventListener('keydown', function(e){ if(e.key === 'Enter') encolar(); });
+if(localStorage.getItem('rf_sonido') === '1'){ S.sonido = true; $('btn_sonido').textContent = 'Sonido: on'; }
+cambiarSoftware();
+
+async function refrescar(){
+  try{
+    var r = await fetch('/estado', {cache:'no-store'});
+    pintar(await r.json());
+  }catch(e){ /* maestro reiniciando */ }
+}
+setInterval(function(){ if(!document.hidden) refrescar(); }, 1500);
+document.addEventListener("visibilitychange", function(){ if(!document.hidden) refrescar(); });
+refrescar();
+</script>
+</body>
+</html>

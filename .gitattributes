@@ -1,0 +1,4 @@
+# Los .bat y .txt se editan en Windows con Notepad: CRLF al hacer checkout
+*.bat text eol=crlf
+LEEME.txt text eol=crlf
+maestro.txt text eol=crlf

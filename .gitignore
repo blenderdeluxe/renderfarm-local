@@ -1,0 +1,11 @@
+# Runtime y artefactos locales
+__pycache__/
+*.pyc
+cache_software/
+renders_terminados/
+estado_trabajo.json
+*.log
+maestro.txt.local
+
+# Distribucion del Python Embeddable (binario, no va al repo)
+python/

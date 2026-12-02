@@ -1,0 +1,829 @@
+# -*- coding: utf-8 -*-
+"""
+RenderFarm Local - AGENTE
+Pide frames al maestro, renderiza con Blender o Maya y devuelve la imagen.
+Detecta todas las versiones instaladas, limpia su cache y atiende cancelaciones.
+Solo libreria estandar de Python (funciona con Python Embeddable).
+"""
+import glob
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+import time
+import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
+
+PUERTO_HTTP_DEFECTO = 8000
+PUERTO_UDP = 8912
+ES_WINDOWS = os.name == "nt"
+SIN_VENTANA = 0x08000000 if ES_WINDOWS else 0
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+CARPETA_CACHE = os.path.abspath(os.environ.get("RENDERFARM_CACHE")
+                                or os.path.join(BASE, "cache_agente"))
+os.makedirs(CARPETA_CACHE, exist_ok=True)
+
+HOSTNAME = (os.environ.get("RENDERFARM_NAME") or socket.gethostname()).split(".")[0].upper()
+TIMEOUT_RENDER = int(os.environ.get("RENDERFARM_RENDER_TIMEOUT", "0"))  # 0 = usar el del trabajo
+CACHE_MAX_GB = float(os.environ.get("RENDERFARM_CACHE_GB", "8"))
+
+ANSI = {"ok": "\033[32m", "run": "\033[36m", "warn": "\033[33m", "err": "\033[31m",
+        "info": "\033[90m"}
+
+
+def habilitar_ansi():
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)
+        modo = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(modo)):
+            return False
+        return bool(k.SetConsoleMode(h, modo.value | 0x0004))
+    except Exception:
+        return False
+
+
+COLOR = habilitar_ansi()
+
+PREFIJOS = {"[CONECTADO]": "ok", "[AVISO]": "warn", "[ERROR]": "err",
+            "[TRABAJANDO]": "run", "[LISTO]": "ok", "[ESPERA]": "warn",
+            "[PAUSA]": "warn"}
+
+
+def log_info(msg):
+    log(msg, "info")
+
+
+def log_ok(msg):
+    log(msg, "ok")
+
+
+def log(msg, nivel=None):
+    """Linea uniforme: hora, nivel y mensaje. Acepta el nivel por prefijo."""
+    msg = (msg or "").strip()
+    if nivel is None:
+        for prefijo, nv in PREFIJOS.items():
+            if msg.startswith(prefijo):
+                msg = msg[len(prefijo):].strip()
+                nivel = nv
+                break
+    if nivel is None:
+        nivel = "info"
+    etiqueta = {"ok": "OK", "run": "RUN", "warn": "WARN", "err": "ERR", "info": "INFO"}[nivel]
+    color = ANSI[nivel] if COLOR else ""
+    reset = "\033[0m" if COLOR else ""
+    print("%s  %s%-4s%s %s" % (time.strftime("%H:%M:%S"), color, etiqueta, reset, msg), flush=True)
+
+
+# ---------------------------------------------------------------- hardware
+def ejecutar(cmd, timeout=25):
+    try:
+        r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           creationflags=SIN_VENTANA, timeout=timeout)
+        return r.stdout.decode("utf-8", "ignore")
+    except Exception:
+        return ""
+
+
+def detectar_gpu():
+    if ES_WINDOWS:
+        salida = ejecutar(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                           "(Get-CimInstance Win32_VideoController).Name"])
+        if not salida.strip():
+            salida = ejecutar(["wmic", "path", "win32_VideoController", "get", "name"])
+        nombres = [l.strip() for l in salida.splitlines() if l.strip() and "name" not in l.lower()]
+        return ", ".join(nombres) if nombres else "No detectada"
+    salida = ejecutar(["nvidia-smi", "--query-gpu=name", "--format=csv,noheader"])
+    return salida.strip() or "No detectada"
+
+
+def detectar_blenders():
+    """{version: ruta} con todas las instalaciones encontradas."""
+    if ES_WINDOWS:
+        patrones = [
+            r"C:\Program Files\Blender Foundation\Blender*\blender.exe",
+            os.path.join(CARPETA_CACHE, "blender", "*", "blender.exe"),
+        ]
+    else:
+        patrones = ["/usr/bin/blender", "/usr/local/bin/blender",
+                    os.path.expanduser("~/Descargas/blender-*/blender"),
+                    os.path.join(CARPETA_CACHE, "blender", "*", "blender")]
+
+    rutas = []
+    for patron in patrones:
+        rutas.extend(glob.glob(patron))
+    # tambien busca versiones en subcarpetas del cache
+    rutas.extend(glob.glob(os.path.join(CARPETA_CACHE, "blender", "**", "blender.exe"), recursive=True))
+    rutas.extend(glob.glob(os.path.join(CARPETA_CACHE, "blender", "**", "blender"), recursive=True))
+
+    hallados = {}
+    for exe in sorted(set(rutas)):
+        if not os.path.isfile(exe):
+            continue
+        salida = ejecutar([exe, "--version"], timeout=20)
+        m = re.search(r"Blender\s+(\d+\.\d+)", salida)
+        version = m.group(1) if m else ""
+        if not version:
+            m = re.search(r"blender-(\d+\.\d+)", exe.lower())
+            version = m.group(1) if m else ""
+        if version and version not in hallados:
+            hallados[version] = exe
+
+    if os.environ.get("BLENDER_EXE"):
+        exe = os.environ["BLENDER_EXE"]
+        salida = ejecutar([exe, "--version"], timeout=20)
+        m = re.search(r"Blender\s+(\d+\.\d+)", salida)
+        hallados[m.group(1) if m else "auto"] = exe
+    return hallados
+
+
+def detectar_mayas():
+    """{año: ruta Render.exe} segun la carpeta de instalacion."""
+    if ES_WINDOWS:
+        patrones = [r"C:\Program Files\Autodesk\Maya*\bin\Render.exe"]
+    else:
+        patrones = ["/usr/autodesk/maya*/bin/Render", "/usr/autodesk/maya*/bin/Render.exe"]
+    hallados = {}
+    for patron in patrones:
+        for exe in sorted(glob.glob(patron)):
+            m = re.search(r"Maya(\d{4})", exe, re.IGNORECASE)
+            if m and m.group(1) not in hallados:
+                hallados[m.group(1)] = exe
+    if os.environ.get("MAYA_EXE"):
+        exe = os.environ["MAYA_EXE"]
+        m = re.search(r"Maya(\d{4})", exe, re.IGNORECASE)
+        hallados[m.group(1) if m else "auto"] = exe
+    return hallados
+
+
+PLATAFORMA = "windows" if ES_WINDOWS else "linux"
+
+
+def _pedir_json(url_base, ruta, timeout=15):
+    with urllib.request.urlopen(url_base + ruta, timeout=timeout) as r:
+        return json.loads(r.read().decode("utf-8", "ignore"))
+
+
+def _buscar_blender(base):
+    patrones = ["**/blender.exe"] if ES_WINDOWS else ["**/blender"]
+    for patron in patrones:
+        for exe in sorted(glob.glob(os.path.join(base, patron), recursive=True)):
+            if os.path.isfile(exe):
+                return exe
+    return None
+
+
+def _extraer(paquete, destino):
+    if paquete.lower().endswith(".zip"):
+        with zipfile.ZipFile(paquete) as z:
+            z.extractall(destino)
+    else:
+        with tarfile.open(paquete, "r:xz") as t:
+            t.extractall(destino)
+
+
+def asegurar_blender(version, url_base):
+    """Version exacta: instalada, ya cacheada o traida del maestro por LAN."""
+    if version in BLENDERS:
+        return BLENDERS[version]
+
+    base = os.path.join(CARPETA_CACHE, "blender", str(version))
+    exe = _buscar_blender(base)
+    if exe:
+        BLENDERS[version] = exe
+        return exe
+
+    os.makedirs(base, exist_ok=True)
+    while True:
+        try:
+            info = _pedir_json(url_base, "/software?version=%s&plataforma=%s" % (version, PLATAFORMA))
+        except Exception as e:
+            raise RuntimeError("No pude pedir Blender %s al maestro: %s" % (version, e))
+        estado = info.get("estado")
+        if estado == "listo":
+            nombre = os.path.basename(info.get("archivo") or "")
+            break
+        if estado == "error":
+            raise RuntimeError("El maestro no pudo bajar Blender %s: %s" %
+                               (version, info.get("detalle")))
+        log_info("preparando blender %s en el maestro (%s%% - %s MB)" %
+            (version, info.get("pct", 0), info.get("mb", 0)))
+        time.sleep(6)
+
+    paquete = os.path.join(base, nombre)
+    if not os.path.isfile(paquete) or os.path.getsize(paquete) == 0:
+        log_info("descargando blender %s desde el maestro por LAN" % version)
+        parcial = paquete + ".part"
+        url = url_base + "/software/paquete?version=%s&plataforma=%s" % (version, PLATAFORMA)
+        with urllib.request.urlopen(url, timeout=3600) as r, open(parcial, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            leido = 0
+            aviso = 0
+            while True:
+                trozo = r.read(262144)
+                if not trozo:
+                    break
+                f.write(trozo)
+                leido += len(trozo)
+                if total and leido - aviso > 52428800:
+                    aviso = leido
+                    log_info("  ... %d%% (%d MB)" % (leido * 100 // total, leido // 1048576))
+        os.replace(parcial, paquete)
+
+    _extraer(paquete, base)
+    try:
+        os.remove(paquete)
+    except OSError:
+        pass
+
+    exe = _buscar_blender(base)
+    if not exe:
+        raise RuntimeError("Blender %s se descargo pero no encontre el ejecutable" % version)
+    if not ES_WINDOWS:
+        os.chmod(exe, 0o755)
+    BLENDERS[version] = exe
+    log_ok("blender %s listo en este PC" % version)
+    return exe
+
+
+BLENDERS = {}
+MAYAS = {}
+BLENDER_AUTO = None
+MAYA_AUTO = None
+
+
+# ---------------------------------------------------------------- cache
+def tam_carpeta(ruta):
+    total = 0
+    for base, _dirs, archivos in os.walk(ruta):
+        for a in archivos:
+            try:
+                total += os.path.getsize(os.path.join(base, a))
+            except OSError:
+                pass
+    return total
+
+
+def carpeta_escena(nombre, tamano):
+    """Cache por archivo, no por trabajo: dos jobs de la misma escena la reusan."""
+    seguro = re.sub(r"[^A-Za-z0-9._-]", "_", nombre or "escena")
+    return os.path.join(CARPETA_CACHE, "%s_%d" % (seguro, tamano or 0))
+
+
+def limpiar_cache(conservar=None):
+    """Borra escenas viejas; deja solo la que se esta usando."""
+    liberado = 0
+    for ruta in sorted(glob.glob(os.path.join(CARPETA_CACHE, "*")), key=os.path.getmtime):
+        if not os.path.isdir(ruta):
+            continue
+        if conservar and os.path.abspath(ruta) == os.path.abspath(conservar):
+            continue
+        if os.path.basename(ruta) in ("blender",):
+            continue
+        liberado += tam_carpeta(ruta)
+        shutil.rmtree(ruta, ignore_errors=True)
+
+    # tope de tamano: elimina escenas viejas hasta bajar del limite
+    limite = CACHE_MAX_GB * 1073741824
+    if limite > 0:
+        while tam_carpeta(CARPETA_CACHE) > limite:
+            candidatos = [os.path.join(CARPETA_CACHE, d) for d in os.listdir(CARPETA_CACHE)
+                          if os.path.isdir(os.path.join(CARPETA_CACHE, d))
+                          and d != "blender"
+                          and (not conservar or os.path.abspath(os.path.join(CARPETA_CACHE, d)) != os.path.abspath(conservar))]
+            if not candidatos:
+                break
+            viejo = min(candidatos, key=os.path.getmtime)
+            liberado += tam_carpeta(viejo)
+            shutil.rmtree(viejo, ignore_errors=True)
+
+    if liberado > 5242880:
+        log("cache liberada: %.1f MB" % (liberado / 1048576.0))
+
+
+# ---------------------------------------------------------------- maestro
+def leer_config():
+    if os.environ.get("RENDERFARM_MAESTRO"):
+        return os.environ["RENDERFARM_MAESTRO"].strip(), "variable de entorno"
+    for arg in sys.argv[1:]:
+        if not arg.startswith("-"):
+            return arg.strip(), "argumento"
+    ruta = os.path.join(BASE, "maestro.txt")
+    if os.path.exists(ruta):
+        with open(ruta, encoding="utf-8", errors="ignore") as f:
+            for linea in f:
+                linea = linea.split("#")[0].strip()
+                if linea:
+                    return linea, "maestro.txt"
+    return "", ""
+
+
+def ip_propia():
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("8.8.8.8", 80))
+        ip = s.getsockname()[0]
+        s.close()
+        return ip
+    except OSError:
+        return ""
+
+
+def resolver(destino):
+    destino = (destino or "").strip()
+    if not destino:
+        return None
+    if destino.lower().startswith("http://"):
+        destino = destino[7:]
+    destino = destino.strip("/")
+    puerto = PUERTO_HTTP_DEFECTO
+    if destino.count(":") == 1:
+        host, posible = destino.split(":")
+        if posible.isdigit():
+            destino, puerto = host, int(posible)
+    try:
+        ip = socket.gethostbyname(destino)
+    except OSError:
+        return None
+    return "http://%s:%d" % (ip, puerto)
+
+
+def es_maestro(url, timeout=1.5):
+    try:
+        with urllib.request.urlopen(url + "/identificar", timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        if d.get("servicio") == "renderfarm-local":
+            return True
+    except Exception:
+        pass
+    try:
+        with urllib.request.urlopen(url + "/estado", timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        return "mi_ip" in d and "nodos" in d
+    except Exception:
+        return False
+
+
+def leer_cache():
+    ruta = os.path.join(BASE, "maestro_cache.txt")
+    if os.path.exists(ruta):
+        with open(ruta, encoding="utf-8", errors="ignore") as f:
+            return f.read().strip()
+    return ""
+
+
+def guardar_cache(url):
+    try:
+        with open(os.path.join(BASE, "maestro_cache.txt"), "w", encoding="utf-8") as f:
+            f.write(url + "\n")
+    except OSError:
+        pass
+
+
+def descubrir_udp(segundos=6):
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    s.settimeout(0.7)
+    destinos = [("255.255.255.255", PUERTO_UDP)]
+    ip = ip_propia()
+    if ip:
+        p = ip.split(".")
+        destinos.append((".".join(p[:3]) + ".255", PUERTO_UDP))
+        destinos.append((".".join(p[:2]) + ".255.255", PUERTO_UDP))
+    fin = time.time() + segundos
+    while time.time() < fin:
+        for d in destinos:
+            try:
+                s.sendto(b"RENDERFARM_DISCOVER", d)
+            except OSError:
+                pass
+        for _ in range(len(destinos)):
+            try:
+                datos, _addr = s.recvfrom(1024)
+            except socket.timeout:
+                break
+            texto = datos.decode("utf-8", "ignore")
+            if texto.startswith("RENDERFARM_MASTER"):
+                partes = texto.split()
+                if len(partes) >= 3:
+                    s.close()
+                    return "http://%s:%s" % (partes[1], partes[2])
+    s.close()
+    return None
+
+
+def ips_conocidas():
+    ips = set()
+    propia = ip_propia()
+    if propia:
+        ips.add(propia)
+    ruta = os.path.join(BASE, "nodos_sala.json")
+    if os.path.exists(ruta):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                for n in json.load(f):
+                    if n.get("ip"):
+                        ips.add(n["ip"])
+        except (OSError, ValueError):
+            pass
+    if len(HOSTNAME) > 2:
+        prefijo = HOSTNAME[:-2]
+
+        def un_puesto(i):
+            try:
+                return socket.gethostbyname("%s%02d" % (prefijo, i))
+            except OSError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=12) as pool:
+            for ip in pool.map(un_puesto, range(1, 41)):
+                if ip:
+                    ips.add(ip)
+    return ips
+
+
+def puerto_abierto(host, puerto=PUERTO_HTTP_DEFECTO, timeout=0.3):
+    try:
+        with socket.create_connection((host, puerto), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def buscar_por_escaneo():
+    ips = ips_conocidas()
+    redes = sorted({".".join(ip.split(".")[:3]) for ip in ips if ip.count(".") == 3})
+    if not redes:
+        return None
+    objetivos = ["%s.%d" % (red, i) for red in redes for i in range(1, 255)]
+    log("    %d equipos en %d subredes, puerto %d..." %
+        (len(objetivos), len(redes), PUERTO_HTTP_DEFECTO))
+    abiertos = []
+    with ThreadPoolExecutor(max_workers=128) as pool:
+        for host, ok in zip(objetivos, pool.map(puerto_abierto, objetivos)):
+            if ok:
+                abiertos.append(host)
+    for host in abiertos:
+        url = "http://%s:%d" % (host, PUERTO_HTTP_DEFECTO)
+        if es_maestro(url, 1.5):
+            return url
+    return None
+
+
+def buscar_maestro():
+    while True:
+        configurado, origen = leer_config()
+        if configurado:
+            url = resolver(configurado)
+            if url and es_maestro(url):
+                log("[CONECTADO] maestro (%s): %s" % (origen, url))
+                guardar_cache(url)
+                return url
+            log("[AVISO] '%s' (%s) no responde. Sigo buscando..." % (configurado, origen))
+
+        cache = leer_cache()
+        if cache and es_maestro(cache, 1.5):
+            log("[CONECTADO] ultimo maestro conocido: %s" % cache)
+            return cache
+
+        if os.environ.get("RENDERFARM_SIN_UDP"):
+            log("[1/3] broadcast UDP desactivado (modo prueba)")
+        else:
+            log("[1/3] preguntando por broadcast UDP...")
+            url = descubrir_udp(6)
+            if url and es_maestro(url):
+                log("[CONECTADO] maestro por broadcast: %s" % url)
+                guardar_cache(url)
+                return url
+
+        log("[2/3] probando el PC docente de la sala...")
+        if len(HOSTNAME) > 2:
+            prefijo = HOSTNAME[:-2]
+            for puesto in ("00", "01", "02"):
+                url = resolver(prefijo + puesto)
+                if url and es_maestro(url):
+                    log("[CONECTADO] maestro en %s: %s" % (prefijo + puesto, url))
+                    guardar_cache(url)
+                    return url
+
+        log("[3/3] escaneando la red buscando el servicio...")
+        url = buscar_por_escaneo()
+        if url:
+            log("[CONECTADO] maestro encontrado por escaneo: %s" % url)
+            guardar_cache(url)
+            return url
+
+        log("")
+        log("No encontre el maestro automaticamente.")
+        try:
+            texto = input("IP del PC maestro (Enter para reintentar): ").strip()
+        except (EOFError, OSError, KeyboardInterrupt):
+            texto = ""
+        if texto:
+            url = resolver(texto)
+            if url and es_maestro(url):
+                guardar_cache(url)
+                return url
+            log("Sin respuesta en '%s'." % texto)
+        else:
+            log("Reintentando en 3 segundos...")
+            time.sleep(3)
+
+
+# ---------------------------------------------------------------- trabajo
+def registrar(url_base, payload):
+    req = urllib.request.Request(url_base + "/registrar",
+                                 data=json.dumps(payload).encode("utf-8"),
+                                 headers={"Content-Type": "application/json"},
+                                 method="POST")
+    with urllib.request.urlopen(req, timeout=10) as r:
+        return r.read().decode("utf-8", "ignore")
+
+
+def descargar_escena(url_base, job_id, nombre, tamano):
+    carpeta = carpeta_escena(nombre, tamano)
+    os.makedirs(carpeta, exist_ok=True)
+    destino = os.path.join(carpeta, nombre)
+    if os.path.exists(destino) and tamano and os.path.getsize(destino) == tamano:
+        return destino
+    parcial = destino + ".parcial"
+    log("descargando escena %s (%.1f MB)" % (nombre, (tamano or 0) / 1048576.0))
+    with urllib.request.urlopen(url_base + "/descargar_archivo", timeout=1800) as r, \
+            open(parcial, "wb") as f:
+        shutil.copyfileobj(r, f, 1024 * 1024)
+    if tamano and os.path.getsize(parcial) != tamano:
+        raise RuntimeError("Descarga incompleta (%d de %d bytes)" %
+                           (os.path.getsize(parcial), tamano))
+    if os.path.exists(destino):
+        os.remove(destino)
+    os.rename(parcial, destino)
+    return destino
+
+
+class Cancelado(Exception):
+    pass
+
+
+def vigilar(url_base, job_id, ref, stop):
+    """Si el maestro ya no tiene activo el trabajo, mata el render al instante."""
+    while not stop.is_set():
+        try:
+            with urllib.request.urlopen(url_base + "/job_activo?job_id=" + job_id + "&hostname=" + HOSTNAME, timeout=4) as r:
+                activo = json.loads(r.read().decode("utf-8")).get("activo")
+            if not activo:
+                ref["cancelado"] = True
+                proc = ref.get("proc")
+                if proc and proc.poll() is None:
+                    proc.terminate()
+                    time.sleep(2)
+                    if proc.poll() is None:
+                        proc.kill()
+                return
+        except Exception:
+            pass
+        stop.wait(2)
+
+
+FORMATOS = {"png": "PNG", "jpg": "JPEG", "exr": "OPEN_EXR", "exr_multi": "OPEN_EXR_MULTILAYER"}
+MOTORES = {"cycles": "CYCLES", "eevee": "BLENDER_EEVEE_NEXT"}
+
+
+def renderizar(url_base, tarea, escena):
+    software = tarea["software"]
+    version = tarea.get("version", "auto")
+    motor = tarea.get("motor", "auto")
+    formato = tarea.get("formato", "auto")
+    frame = tarea["frame"]
+    timeout = int(tarea.get("timeout") or 900)
+    if TIMEOUT_RENDER:
+        timeout = TIMEOUT_RENDER
+
+    salida = tempfile.mkdtemp(prefix="frame_%04d_" % frame, dir=CARPETA_CACHE)
+    t0 = time.time()
+    try:
+        if software == "blender":
+            exe = BLENDERS.get(version) if version not in ("auto", "", None) else BLENDER_AUTO
+            if not exe and version not in ("auto", "", None):
+                exe = asegurar_blender(version, url_base)
+            if not exe:
+                raise RuntimeError("Blender %s no disponible en este PC (%s)" %
+                                   (version, ", ".join(sorted(BLENDERS)) or "ninguna version"))
+            cmd = [exe, "-b", escena]
+            if motor in MOTORES:
+                cmd += ["-E", MOTORES[motor]]
+            if formato in FORMATOS:
+                cmd += ["-F", FORMATOS[formato]]
+            cmd += ["-o", os.path.join(salida, "frame_####"), "-f", str(frame)]
+        elif software == "maya":
+            exe = MAYAS.get(version) if version not in ("auto", "", None) else MAYA_AUTO
+            if not exe:
+                raise RuntimeError("Maya %s no disponible en este PC (%s)" %
+                                   (version, ", ".join(sorted(MAYAS)) or "ninguna version"))
+            fmt = "exr" if formato in ("exr", "exr_multi") else ("jpeg" if formato == "jpg" else "png")
+            cmd = [exe, "-r", "arnold", "-of", fmt,
+                   "-s", str(frame), "-e", str(frame), "-rd", salida]
+            if formato == "exr_multi":
+                mel = ('setAttr "defaultArnoldDriver.mergeAOVs" 1; '
+                       'setAttr -type "string" "defaultArnoldDriver.aiTranslator" "exr";')
+                cmd += ["-preRender", mel]
+            cmd.append(escena)
+        else:
+            raise RuntimeError("Software no soportado: %s" % software)
+
+        antes = set(glob.glob(os.path.join(salida, "**", "*"), recursive=True))
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                creationflags=SIN_VENTANA)
+        ref = {"proc": proc, "cancelado": False}
+        stop = threading.Event()
+        hilo = threading.Thread(target=vigilar, args=(url_base, tarea["job_id"], ref, stop),
+                                daemon=True)
+        hilo.start()
+
+        try:
+            salida_txt = proc.communicate(timeout=timeout)[0].decode("utf-8", "ignore")
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            stop.set()
+            raise RuntimeError("El render excedio %s segundos" % timeout)
+        finally:
+            stop.set()
+
+        if ref["cancelado"]:
+            raise Cancelado()
+
+        nuevos = [f for f in glob.glob(os.path.join(salida, "**", "*"), recursive=True)
+                  if os.path.isfile(f) and f not in antes and os.path.getmtime(f) >= t0 - 2]
+        nuevos.sort(key=os.path.getmtime, reverse=True)
+        if not nuevos:
+            cola = "\n".join(salida_txt.strip().splitlines()[-12:])
+            raise RuntimeError("Sin imagen de salida (codigo %s). %s" % (proc.returncode, cola))
+        imagen = nuevos[0]
+        if not os.path.splitext(imagen)[1]:
+            ext = {"png": ".png", "jpg": ".jpg", "exr": ".exr", "exr_multi": ".exr"}.get(formato, ".png")
+            destino = imagen + ext
+            os.replace(imagen, destino)
+            imagen = destino
+        return imagen, salida
+    except Exception:
+        shutil.rmtree(salida, ignore_errors=True)
+        raise
+
+
+def subir(url_base, ruta_img, tarea):
+    tam = os.path.getsize(ruta_img)
+    with open(ruta_img, "rb") as f:
+        req = urllib.request.Request(
+            url_base + "/subir_resultado", data=f, method="POST",
+            headers={"Content-Type": "application/octet-stream",
+                     "Content-Length": str(tam),
+                     "X-Job": tarea["job_id"],
+                     "X-Frame": str(tarea["frame"]),
+                     "X-Filename": os.path.basename(ruta_img),
+                     "X-Hostname": HOSTNAME})
+        with urllib.request.urlopen(req, timeout=300) as r:
+            return r.read()
+
+
+def reportar_error(url_base, tarea, detalle):
+    try:
+        req = urllib.request.Request(url_base + "/reportar_error",
+                                     data=json.dumps({"frame": tarea["frame"],
+                                                      "job_id": tarea["job_id"],
+                                                      "hostname": HOSTNAME,
+                                                      "detalle": str(detalle)[:400]}).encode("utf-8"),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        urllib.request.urlopen(req, timeout=10).read()
+    except Exception:
+        pass
+
+
+def main():
+    global BLENDER_AUTO, MAYA_AUTO
+    print("")
+    print("  RENDERFARM - AGENTE   %s" % HOSTNAME)
+    print("  " + "-" * 52)
+    print("  IP local   %s" % (ip_propia() or "desconocida"))
+    print("  Blender    %s" % (", ".join(sorted(BLENDERS)) or "NO ENCONTRADO"))
+    print("  Maya       %s" % (", ".join(sorted(MAYAS)) or "NO ENCONTRADO"))
+    print("  " + "-" * 52)
+    print("")
+
+    gpu = detectar_gpu()
+    payload = {
+        "hostname": HOSTNAME,
+        "cpu_cores": os.cpu_count(),
+        "gpu": gpu,
+        "blenders": BLENDERS,
+        "mayas": MAYAS,
+        "blender": BLENDER_AUTO,
+        "maya": MAYA_AUTO,
+        "blender_versions": sorted(BLENDERS),
+        "maya_versions": sorted(MAYAS),
+        "plataforma": PLATAFORMA,
+        "arranque": True,
+    }
+
+    url_base = buscar_maestro()
+    ultimo_registro = 0
+    fallos = 0
+    carpeta_actual = ""
+
+    while True:
+        if time.time() - ultimo_registro > 240:
+            try:
+                registrar(url_base, payload)
+                payload["arranque"] = False
+                ultimo_registro = time.time()
+                log("registrado - esperando frames")
+            except Exception as e:
+                log("[AVISO] no pude registrarme: %s" % e)
+
+        try:
+            with urllib.request.urlopen(url_base + "/pedir_tarea?hostname=" + HOSTNAME,
+                                        timeout=8) as r:
+                tarea = json.loads(r.read().decode("utf-8"))
+            fallos = 0
+        except Exception:
+            fallos += 1
+            if fallos >= 3:
+                log("[AVISO] perdi conexion con el maestro. Buscando de nuevo...")
+                url_base = buscar_maestro()
+                fallos = 0
+                ultimo_registro = 0
+            else:
+                time.sleep(3)
+            continue
+
+        if tarea.get("estado") != "renderizar":
+            motivo = tarea.get("motivo")
+            if motivo in ("nodo_pausado", "en_pausa"):
+                time.sleep(3)
+            elif motivo in ("sin_version", "sin_blender", "sin_maya"):
+                log("[PAUSA] el maestro no me asignara frames: %s" % motivo)
+                time.sleep(15)
+            else:
+                time.sleep(2)
+            continue
+
+        carpeta = carpeta_escena(tarea.get("nombre_archivo"), tarea.get("tamano"))
+        if carpeta != carpeta_actual:
+            carpeta_actual = carpeta
+            limpiar_cache(carpeta_actual)
+
+        frame = tarea["frame"]
+        log("[TRABAJANDO] frame %s - %s %s" % (frame, tarea["software"],
+                                                tarea.get("version", "auto")))
+        inicio = time.time()
+        tmp = None
+        try:
+            escena = descargar_escena(url_base, tarea["job_id"], tarea["nombre_archivo"],
+                                      tarea.get("tamano"))
+            img, tmp = renderizar(url_base, tarea, escena)
+            subir(url_base, img, tarea)
+            log("[LISTO] frame %s en %.1f s - %s" % (frame, time.time() - inicio,
+                                                     os.path.basename(img)))
+        except Cancelado:
+            log("[AVISO] frame %s cancelado desde el panel" % frame)
+        except Exception as e:
+            log("[ERROR] frame %s: %s" % (frame, e))
+            reportar_error(url_base, tarea, e)
+        finally:
+            # el temporal del frame se borra siempre: no llena el disco del alumno
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+            for sobrante in glob.glob(os.path.join(CARPETA_CACHE, "frame_%04d_*" % frame)):
+                shutil.rmtree(sobrante, ignore_errors=True)
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    BLENDERS = detectar_blenders()
+    MAYAS = detectar_mayas()
+    if BLENDERS:
+        mejor = sorted(BLENDERS, key=lambda v: [int(p) for p in v.split(".") if p.isdigit()],
+                       reverse=True)[0]
+        BLENDER_AUTO = BLENDERS[mejor]
+    MAYA_AUTO = MAYAS[sorted(MAYAS, reverse=True)[0]] if MAYAS else None
+    try:
+        main()
+    except KeyboardInterrupt:
+        log("agente detenido")
+    except Exception as e:
+        log("error fatal: %s" % e)
+        input("Presiona Enter para cerrar...")

@@ -1,0 +1,1190 @@
+# -*- coding: utf-8 -*-
+"""
+RenderFarm Local - MAESTRO
+Cola de trabajos, panel web, reparto de frames y galeria de resultados.
+Solo libreria estandar de Python (funciona con Python Embeddable).
+"""
+import json
+import mimetypes
+import os
+import re
+import socket
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PUERTO = int(os.environ.get("RENDERFARM_PORT", "8000"))
+PUERTO_UDP = 8912
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+PANEL = os.path.join(BASE, "panel.html")
+CARPETA_SALIDA = os.path.join(BASE, "renders_terminados")
+ARCHIVO_ESTADO = os.path.join(BASE, "estado_trabajo.json")
+os.makedirs(CARPETA_SALIDA, exist_ok=True)
+
+lock = threading.Lock()
+trabajo = None      # trabajo en curso
+ultimo = None       # ultimo trabajo terminado
+cola = []           # trabajos esperando
+historial = []      # trabajos anteriores (maximo 3)
+nodos = {}
+eventos = []
+pausado = False     # pausa global: no se asignan frames nuevos
+
+# ---------------------------------------------------------- software
+CARPETA_SOFTWARE = os.path.join(BASE, "cache_software")
+os.makedirs(CARPETA_SOFTWARE, exist_ok=True)
+PLATAFORMAS = {"windows": ("windows-x64", "zip"), "linux": ("linux-x64", "tar.xz")}
+BLENDER_BASE = os.environ.get("RENDERFARM_BLENDER_URL",
+                              "https://download.blender.org/release/Blender{version}/")
+BLENDER_ULTIMAS = {"4.2": "4.2.20", "4.5": "4.5.9", "5.0": "5.0.1",
+                   "5.1": "5.1.2", "5.2": "5.2.5", "5.3": "5.3.0"}
+software_estado = {}
+_paquetes = {}
+
+
+def _clave_sw(ver, plat):
+    return "%s-%s" % (ver, plat)
+
+
+def _escanear_software():
+    """Registra paquetes ya descargados para no volver a bajarlos."""
+    for nombre in os.listdir(CARPETA_SOFTWARE):
+        m = re.match(r"blender-(\d+\.\d+)", nombre)
+        if not m or not (nombre.endswith(".zip") or nombre.endswith(".tar.xz")):
+            continue
+        plat = "windows" if "windows" in nombre else "linux"
+        ruta = os.path.join(CARPETA_SOFTWARE, nombre)
+        software_estado[_clave_sw(m.group(1), plat)] = {
+            "estado": "listo", "pct": 100, "archivo": ruta,
+            "mb": round(os.path.getsize(ruta) / 1048576.0)}
+
+
+def estado_software(ver, plat="windows"):
+    if plat not in PLATAFORMAS:
+        plat = "windows"
+    return software_estado.get(_clave_sw(ver, plat), {"estado": "ausente", "pct": 0})
+
+
+def descubrir_paquete(version, plataforma):
+    """Busca el ultimo paquete real de esa version en blender.org."""
+    clave = (version, plataforma)
+    if clave in _paquetes:
+        return _paquetes[clave]
+    sufijo, ext = PLATAFORMAS[plataforma]
+    base = BLENDER_BASE.format(version=version)
+    nombre = None
+    if base.startswith("http"):
+        try:
+            with urllib.request.urlopen(base, timeout=20) as r:
+                html = r.read().decode("utf-8", "ignore")
+            pat = r"blender-(\d+\.\d+\.\d+)-%s\.%s" % (re.escape(sufijo), re.escape(ext))
+            cands = re.findall(pat, html)
+            if cands:
+                mejor = max(cands, key=lambda v: tuple(int(x) for x in v.split(".")))
+                nombre = "blender-%s-%s.%s" % (mejor, sufijo, ext)
+        except Exception as e:
+            log_evento("warn", "No pude listar el deposito de Blender (%s)" % e)
+    if not nombre:
+        full = BLENDER_ULTIMAS.get(version)
+        if not full:
+            raise RuntimeError("No hay paquete conocido para Blender %s" % version)
+        nombre = "blender-%s-%s.%s" % (full, sufijo, ext)
+    _paquetes[clave] = (nombre, base + nombre)
+    return _paquetes[clave]
+
+
+def preparar_software(version, plataforma="windows"):
+    """Descarga el paquete una sola vez en el maestro; los agentes lo bajan por LAN."""
+    if plataforma not in PLATAFORMAS:
+        plataforma = "windows"
+    clave = _clave_sw(version, plataforma)
+    e = software_estado.get(clave)
+    if e and e["estado"] in ("descargando", "listo"):
+        return e
+    software_estado[clave] = {"estado": "descargando", "pct": 0, "mb": 0}
+    threading.Thread(target=_bajar_software, args=(version, plataforma), daemon=True).start()
+    return software_estado[clave]
+
+
+def _bajar_software(version, plataforma):
+    clave = _clave_sw(version, plataforma)
+    try:
+        nombre, url = descubrir_paquete(version, plataforma)
+        destino = os.path.join(CARPETA_SOFTWARE, nombre)
+        parcial = destino + ".part"
+        log_evento("info", "Descargando Blender %s para la sala (una sola vez)" % version)
+        with urllib.request.urlopen(url, timeout=60) as r, open(parcial, "wb") as f:
+            total = int(r.headers.get("Content-Length") or 0)
+            leido = 0
+            while True:
+                trozo = r.read(262144)
+                if not trozo:
+                    break
+                f.write(trozo)
+                leido += len(trozo)
+                software_estado[clave] = {
+                    "estado": "descargando", "mb": round(leido / 1048576.0),
+                    "pct": round(leido * 100.0 / total) if total else 0}
+        os.replace(parcial, destino)
+        software_estado[clave] = {"estado": "listo", "pct": 100, "archivo": destino,
+                                  "mb": round(os.path.getsize(destino) / 1048576.0)}
+        log_evento("ok", "Blender %s listo en el maestro (%s MB)" % (version, software_estado[clave]["mb"]))
+    except Exception as e:
+        software_estado[clave] = {"estado": "error", "pct": 0, "detalle": str(e)}
+        log_evento("err", "No pude preparar Blender %s: %s" % (version, e))
+
+
+_escanear_software()
+
+
+CODIGOS = {"pendiente": "pend", "en_proceso": "run", "completado": "ok", "error": "err"}
+
+ANSI = {"ok": "\033[32m", "run": "\033[36m", "warn": "\033[33m", "err": "\033[31m",
+        "info": "\033[90m"}
+
+
+def habilitar_ansi():
+    if os.name != "nt":
+        return True
+    try:
+        import ctypes
+        k = ctypes.windll.kernel32
+        h = k.GetStdHandle(-11)
+        modo = ctypes.c_uint32()
+        if not k.GetConsoleMode(h, ctypes.byref(modo)):
+            return False
+        return bool(k.SetConsoleMode(h, modo.value | 0x0004))
+    except Exception:
+        return False
+
+
+COLOR = habilitar_ansi()
+
+
+def log_evento(nivel, texto):
+    eventos.append({"t": time.time(), "nivel": nivel, "texto": texto})
+    if len(eventos) > 400:
+        del eventos[:120]
+    etiqueta = {"ok": "OK", "run": "RUN", "warn": "WARN", "err": "ERR", "info": "INFO"}.get(nivel, nivel.upper())
+    color = ANSI.get(nivel, "") if COLOR else ""
+    reset = "\033[0m" if COLOR else ""
+    print("%s  %s%-4s%s %s" % (time.strftime("%H:%M:%S"), color, etiqueta, reset, texto), flush=True)
+
+
+def ip_local():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("8.8.8.8", 80))
+        return s.getsockname()[0]
+    except OSError:
+        return "127.0.0.1"
+    finally:
+        s.close()
+
+
+MI_IP = ip_local()
+CONTADOR = [0]
+
+
+# ---------------------------------------------------------------- estado
+def guardar_estado():
+    """Escritura atomica: si se corta la luz, el JSON anterior sigue intacto."""
+    datos = {"trabajo": trabajo, "ultimo": ultimo, "cola": cola,
+             "historial": historial, "nodos": nodos, "pausado": pausado}
+    tmp = ARCHIVO_ESTADO + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(datos, f)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ARCHIVO_ESTADO)
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def cargar_estado():
+    global trabajo, ultimo, cola, historial, nodos, pausado
+    if not os.path.exists(ARCHIVO_ESTADO):
+        return
+    try:
+        with open(ARCHIVO_ESTADO, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        return
+    for clave in ("trabajo", "ultimo"):
+        j = d.get(clave)
+        if j:
+            j["frames"] = {int(k): v for k, v in j["frames"].items()}
+            if clave == "trabajo":
+                for v in j["frames"].values():
+                    if v["estado"] == "en_proceso":
+                        v["estado"] = "pendiente"
+                j.setdefault("iniciado_ts", time.time())
+    trabajo = d.get("trabajo")
+    ultimo = d.get("ultimo")
+    cola = d.get("cola", [])
+    for j in cola:
+        j["frames"] = {int(k): v for k, v in j["frames"].items()}
+    historial = d.get("historial", [])
+    for j in historial:
+        j["frames"] = {int(k): v for k, v in j["frames"].items()}
+    nodos = d.get("nodos", {})
+    pausado = bool(d.get("pausado"))
+
+
+def nuevo_id():
+    CONTADOR[0] += 1
+    return "%d-%d" % (int(time.time()), CONTADOR[0])
+
+
+def resumen_de(j):
+    """Resumen de un trabajo para el panel. Sin inventar nada."""
+    if not j:
+        return None
+    frames = j["frames"]
+    ahora = time.time()
+    estados = [f["estado"] for f in frames.values()]
+    completados = estados.count("completado")
+    errores = estados.count("error")
+    en_proceso = [{"frame": n, "nodo": f.get("nodo") or "?"}
+                  for n, f in sorted(frames.items()) if f["estado"] == "en_proceso"]
+
+    duraciones = [(n, f["fin_ts"] - f["inicio_ts"]) for n, f in sorted(frames.items())
+                  if f["estado"] == "completado" and f.get("fin_ts") and f.get("inicio_ts")]
+    segundos = [round(d, 2) for _, d in duraciones]
+    promedio = (sum(segundos) / len(segundos)) if segundos else 0.0
+
+    pendientes = estados.count("pendiente") + estados.count("en_proceso")
+    en_curso = len({f.get("nodo") for f in frames.values()
+                    if f["estado"] == "en_proceso" and f.get("nodo")}) or 1
+    eta = (promedio * pendientes / en_curso) if promedio else 0
+    base = j.get("iniciado_ts") or j.get("creado_ts") or ahora
+    transcurrido = max(0.0, ahora - base) if j.get("iniciado_ts") else 0
+    velocidad = (completados / transcurrido * 60.0) if transcurrido > 5 else 0
+
+    return {
+        "id": j["id"],
+        "archivo": os.path.basename(j["archivo"]),
+        "ruta": j["archivo"],
+        "software": j["software"],
+        "version": j.get("version", "auto"),
+        "motor": j.get("motor", "auto"),
+        "formato": j.get("formato", "auto"),
+        "timeout": j.get("timeout", 900),
+        "salida": j["carpeta_salida"],
+        "rango": [j["inicio"], j["fin"]],
+        "total": len(estados),
+        "completados": completados,
+        "en_proceso": estados.count("en_proceso"),
+        "errores": errores,
+        "cancelado": bool(j.get("cancelado")),
+        "terminado": (completados + errores) == len(estados),
+        "en_proceso_detalle": en_proceso,
+        "promedio": round(promedio, 1),
+        "eta": round(eta),
+        "transcurrido": round(transcurrido),
+        "velocidad": round(velocidad, 1),
+        "spark": [s for s in segundos][-200:],
+        "frames": [[n, CODIGOS.get(f["estado"], "pend"), f.get("nodo") or "",
+                    1 if f.get("archivo") else 0]
+                   for n, f in sorted(frames.items())],
+    }
+
+
+def versiones_instaladas():
+    """Versiones que reportan los nodos conectados."""
+    bl, my = set(), set()
+    for n in nodos.values():
+        for v in (n.get("blenders") or {}):
+            bl.add(v)
+        for v in (n.get("mayas") or {}):
+            my.add(v)
+    return {"blender": sorted(bl, key=lambda x: [int(p) for p in x.split(".") if p.isdigit()], reverse=True),
+            "maya": sorted(my, reverse=True)}
+
+
+def nodos_compatibles(software, version, excluir=None):
+    total = 0
+    for h, n in nodos.items():
+        if excluir and h == excluir:
+            continue
+        if not n.get("registrado"):
+            continue
+        if software == "blender":
+            if version in ("auto", "", None):
+                total += 1 if n.get("blender") else 0
+            else:
+                total += 1 if version in (n.get("blenders") or {}) else 0
+        else:
+            if version in ("auto", "", None):
+                total += 1 if n.get("maya") else 0
+            else:
+                total += 1 if version in (n.get("mayas") or {}) else 0
+    return total
+
+
+def resumen_nodos():
+    ahora = time.time()
+    en_proceso = {}
+    if trabajo:
+        for n, f in trabajo["frames"].items():
+            if f["estado"] == "en_proceso" and f.get("nodo"):
+                en_proceso[f["nodo"]] = en_proceso.get(f["nodo"], 0) + 1
+
+    hechos = {}
+    ref = trabajo or ultimo
+    if ref:
+        for f in ref["frames"].values():
+            if f["estado"] == "completado" and f.get("nodo"):
+                hechos[f["nodo"]] = hechos.get(f["nodo"], 0) + 1
+    total_hechos = sum(hechos.values())
+
+    sw = trabajo["software"] if trabajo else None
+    ver = trabajo.get("version", "auto") if trabajo else "auto"
+
+    salida = []
+    for h, n in nodos.items():
+        visto = n.get("ultimo", 0)
+        if visto and ahora - visto > 600:
+            continue
+        conectado = bool(visto) and (ahora - visto) <= 20
+        if h in en_proceso:
+            estado = "renderizando"
+        elif n.get("pausado"):
+            estado = "pausado"
+        elif not conectado:
+            estado = "desconectado"
+        elif sw:
+            disponible = False
+            if sw == "blender":
+                disponible = bool(n.get("blender")) if ver in ("auto", "", None) else ver in (n.get("blenders") or {})
+            else:
+                disponible = bool(n.get("maya")) if ver in ("auto", "", None) else ver in (n.get("mayas") or {})
+            estado = "listo" if disponible else "sin_version"
+        else:
+            estado = "listo"
+
+        salida.append({
+            "hostname": h,
+            "ip": n.get("ip", ""),
+            "cpu": n.get("cpu", "?"),
+            "gpu": n.get("gpu", "?"),
+            "blender": bool(n.get("blender")),
+            "maya": bool(n.get("maya")),
+            "blenders": sorted((n.get("blenders") or {}), reverse=True),
+            "mayas": sorted((n.get("mayas") or {}), reverse=True),
+            "pausado": bool(n.get("pausado")),
+            "estado": estado,
+            "frames": hechos.get(h, 0),
+            "aporte": round(hechos.get(h, 0) * 100.0 / total_hechos) if total_hechos else 0,
+            "visto": round(ahora - visto) if visto else None,
+        })
+
+    orden = {"renderizando": 0, "listo": 1, "pausado": 2, "sin_version": 3, "desconectado": 4}
+    salida.sort(key=lambda x: (orden.get(x["estado"], 9), x["hostname"]))
+    return salida
+
+
+# ---------------------------------------------------------------- trabajos
+def crear_job(datos):
+    ruta = (datos.get("archivo") or "").strip().strip('"')
+    if not os.path.isfile(ruta):
+        raise ValueError("No existe el archivo '%s' en este PC" % ruta)
+    try:
+        inicio = int(datos.get("inicio"))
+        fin = int(datos.get("fin"))
+    except (TypeError, ValueError):
+        raise ValueError("Rango de frames invalido")
+    if fin < inicio:
+        raise ValueError("El frame final es menor que el inicial")
+    if fin - inicio > 20000:
+        raise ValueError("Rango demasiado grande (maximo 20000 frames)")
+
+    job_id = nuevo_id()
+    nombre = os.path.splitext(os.path.basename(ruta))[0]
+    carpeta = os.path.join(CARPETA_SALIDA, "%s_%s" % (nombre, job_id))
+    os.makedirs(carpeta, exist_ok=True)
+
+    timeout = 900
+    try:
+        timeout = max(30, min(86400, int(datos.get("timeout") or 900)))
+    except (TypeError, ValueError):
+        pass
+
+    return {
+        "id": job_id,
+        "archivo": ruta,
+        "software": datos.get("software", "blender"),
+        "version": datos.get("version", "auto"),
+        "motor": datos.get("motor", "auto"),
+        "formato": datos.get("formato", "auto"),
+        "timeout": timeout,
+        "carpeta_salida": carpeta,
+        "inicio": inicio,
+        "fin": fin,
+        "creado_ts": time.time(),
+        "iniciado_ts": 0,
+        "cancelado": False,
+        "frames": {n: {"estado": "pendiente", "nodo": None, "inicio_ts": 0,
+                       "fin_ts": 0, "intentos": 0, "detalle": "", "archivo": ""}
+                   for n in range(inicio, fin + 1)},
+    }
+
+
+def liberar_huerfanos(ahora):
+    """Si un nodo dejo de dar senal, su frame vuelve a la cola sin esperar el timeout."""
+    if not trabajo:
+        return
+    for num, f in trabajo["frames"].items():
+        if f["estado"] != "en_proceso":
+            continue
+        if ahora - f["inicio_ts"] < 30:
+            continue
+        n = nodos.get(f.get("nodo") or "")
+        if n and (ahora - n.get("ultimo", 0)) <= 60:
+            continue
+        f["intentos"] = f.get("intentos", 0) + 1
+        if f["intentos"] >= 2:
+            f["estado"] = "error"
+            f["detalle"] = "nodo desconectado"
+            log_evento("err", "Frame %s perdido: %s no responde" % (num, f.get("nodo")))
+        else:
+            f["estado"] = "pendiente"
+            log_evento("warn", "Frame %s liberado (%s desconectado)" % (num, f.get("nodo")))
+        guardar_estado()
+
+
+def planificador():
+    """Activa el siguiente trabajo de la cola cuando el actual termina."""
+    global trabajo, ultimo, historial
+    while True:
+        with lock:
+            if trabajo and not pausado:
+                liberar_huerfanos(time.time())
+            if trabajo:
+                r = resumen_de(trabajo)
+                if r["terminado"]:
+                    ultimo = trabajo
+                    historial.insert(0, trabajo)
+                    del historial[3:]
+                    log_evento("ok" if not r["errores"] else "warn",
+                               "Trabajo terminado: %s (%d/%d, %d errores)" %
+                               (r["archivo"], r["completados"], r["total"], r["errores"]))
+                    trabajo = None
+                    guardar_estado()
+            if trabajo is None and cola:
+                j = cola.pop(0)
+                j["iniciado_ts"] = time.time()
+                trabajo = j
+                log_evento("info", "Iniciando %s (%s %s, frames %s-%s)" %
+                           (os.path.basename(j["archivo"]), j["software"],
+                            j.get("version", "auto"), j["inicio"], j["fin"]))
+                if not nodos_compatibles(j["software"], j.get("version", "auto")):
+                    log_evento("warn", "Ningun equipo conectado tiene %s %s" %
+                               (j["software"], j.get("version", "auto")))
+                guardar_estado()
+        time.sleep(1)
+
+
+def asignar(hostname):
+    ahora = time.time()
+    with lock:
+        nodo = nodos.setdefault(hostname, {"hostname": hostname, "ip": "", "cpu": "?",
+                                           "gpu": "?", "blender": None, "maya": None,
+                                           "frames": 0, "ultimo": 0})
+        nodo["ultimo"] = ahora
+        if not trabajo or trabajo.get("cancelado") or pausado:
+            return {"estado": "esperar", "motivo": "en_pausa" if pausado else "sin_trabajo"}
+        if nodo.get("pausado"):
+            return {"estado": "esperar", "motivo": "nodo_pausado"}
+
+        sw = trabajo["software"]
+        ver = trabajo.get("version", "auto")
+        if sw == "blender":
+            exe = (nodo.get("blenders") or {}).get(ver) if ver not in ("auto", "", None) else nodo.get("blender")
+        else:
+            exe = (nodo.get("mayas") or {}).get(ver) if ver not in ("auto", "", None) else nodo.get("maya")
+        if not exe:
+            if sw == "blender" and ver not in ("auto", "", None):
+                plat = nodo.get("plataforma") or "windows"
+                st = estado_software(ver, plat)
+                if st["estado"] in ("listo", "descargando"):
+                    exe = "__descargar__"
+                else:
+                    try:
+                        preparar_software(ver, plat)
+                        exe = "__descargar__"
+                    except Exception:
+                        exe = None
+            if not exe:
+                return {"estado": "esperar", "motivo": "sin_version"}
+
+        timeout = trabajo.get("timeout", 900)
+        for num, info in trabajo["frames"].items():
+            if info["estado"] == "en_proceso" and ahora - info["inicio_ts"] > timeout:
+                info["intentos"] = info.get("intentos", 0) + 1
+                if info["intentos"] >= 2:
+                    info["estado"] = "error"
+                    info["detalle"] = "sin respuesta en %s s" % timeout
+                    log_evento("err", "Frame %s sin respuesta, marcado como error" % num)
+                else:
+                    info["estado"] = "pendiente"
+                    log_evento("warn", "Frame %s no respondio, vuelve a la cola" % num)
+                guardar_estado()
+
+        for num, info in sorted(trabajo["frames"].items()):
+            if info["estado"] == "pendiente":
+                info["estado"] = "en_proceso"
+                info["nodo"] = hostname
+                info["inicio_ts"] = ahora
+                nodo["frames"] = nodo.get("frames", 0) + 1
+                guardar_estado()
+                log_evento("run", "Frame %s asignado a %s" % (num, hostname))
+                return {
+                    "estado": "renderizar",
+                    "job_id": trabajo["id"],
+                    "software": sw,
+                    "version": ver,
+                    "motor": trabajo.get("motor", "auto"),
+                    "formato": trabajo.get("formato", "auto"),
+                    "nombre_archivo": os.path.basename(trabajo["archivo"]),
+                    "tamano": os.path.getsize(trabajo["archivo"]),
+                    "frame": num,
+                    "timeout": timeout,
+                }
+        return {"estado": "esperar"}
+
+
+def buscar_job(job_id):
+    if trabajo and trabajo["id"] == job_id:
+        return trabajo, "activo"
+    if ultimo and ultimo["id"] == job_id:
+        return ultimo, "ultimo"
+    for j in cola:
+        if j["id"] == job_id:
+            return j, "cola"
+    for j in historial:
+        if j["id"] == job_id:
+            return j, "historial"
+    return None, ""
+
+
+# ---------------------------------------------------------------- panel
+def leer_panel():
+    try:
+        with open(PANEL, "rb") as f:
+            return f.read()
+    except OSError:
+        return ("<!DOCTYPE html><html><head><meta charset='utf-8'><title>RenderFarm</title></head>"
+                "<body style='font-family:sans-serif;background:#0d0f15;color:#e9ecf4;padding:48px'>"
+                "<h1>Falta panel.html</h1><p>Debe estar en la misma carpeta que maestro.py.</p>"
+                "</body></html>").encode("utf-8")
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    # ---- helpers
+    def _enviar(self, cuerpo, tipo, codigo=200):
+        self.send_response(codigo)
+        self.send_header("Content-Type", tipo)
+        self.send_header("Content-Length", str(len(cuerpo)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        try:
+            self.wfile.write(cuerpo)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, data, codigo=200):
+        self._enviar(json.dumps(data).encode("utf-8"), "application/json; charset=utf-8", codigo)
+
+    def _texto(self, txt, codigo=200):
+        self._enviar(txt.encode("utf-8"), "text/plain; charset=utf-8", codigo)
+
+    def _cuerpo(self, largo):
+        datos = b""
+        restante = largo
+        while restante > 0:
+            bloque = self.rfile.read(min(262144, restante))
+            if not bloque:
+                break
+            datos += bloque
+            restante -= len(bloque)
+        return datos
+
+    # ---- GET
+    def do_GET(self):
+        u = urllib.parse.urlparse(self.path)
+        q = urllib.parse.parse_qs(u.query)
+
+        if u.path == "/":
+            self._enviar(leer_panel(), "text/html; charset=utf-8")
+            return
+
+        if u.path == "/identificar":
+            self._json({"servicio": "renderfarm-local", "version": 3,
+                        "hostname": socket.gethostname().split(".")[0].upper(),
+                        "puerto": PUERTO, "mi_ip": MI_IP})
+            return
+
+        if u.path == "/software":
+            ver = q.get("version", [""])[0]
+            plat = q.get("plataforma", ["windows"])[0]
+            if not ver:
+                self._json({"error": "falta version"}, 400)
+                return
+            e = estado_software(ver, plat)
+            if e["estado"] == "ausente":
+                e = preparar_software(ver, plat)
+            self._json(dict(e))
+            return
+
+        if u.path == "/software/paquete":
+            ver = q.get("version", [""])[0]
+            plat = q.get("plataforma", ["windows"])[0]
+            e = estado_software(ver, plat)
+            if e["estado"] != "listo" or not os.path.isfile(e.get("archivo", "")):
+                self._texto("Paquete no disponible", 404)
+                return
+            ruta = e["archivo"]
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(os.path.getsize(ruta)))
+            self.send_header("Content-Disposition", 'attachment; filename="%s"' % os.path.basename(ruta))
+            self.end_headers()
+            try:
+                with open(ruta, "rb") as f:
+                    while True:
+                        trozo = f.read(262144)
+                        if not trozo:
+                            break
+                        self.wfile.write(trozo)
+            except (BrokenPipeError, ConnectionResetError):
+                pass
+            return
+
+        if u.path == "/estado":
+            with lock:
+                r = resumen_de(trabajo)
+                u2 = resumen_de(ultimo)
+                c = [{"id": j["id"], "archivo": os.path.basename(j["archivo"]),
+                      "software": j["software"], "version": j.get("version", "auto"),
+                      "motor": j.get("motor", "auto"), "formato": j.get("formato", "auto"),
+                      "rango": [j["inicio"], j["fin"]], "total": len(j["frames"]),
+                      "creado": round(time.time() - j.get("creado_ts", time.time()))}
+                     for j in cola]
+                h = [{"id": j["id"], "archivo": os.path.basename(j["archivo"]),
+                      "software": j["software"], "total": len(j["frames"]),
+                      "completados": sum(1 for f in j["frames"].values() if f["estado"] == "completado"),
+                      "errores": sum(1 for f in j["frames"].values() if f["estado"] == "error")}
+                     for j in historial]
+                n = resumen_nodos()
+                ev = eventos[-60:]
+                vv = versiones_instaladas()
+                pp = pausado
+            self._json({"trabajo": r, "ultimo": u2, "cola": c, "historial": h, "nodos": n,
+                        "eventos": ev, "versiones": vv, "pausado": pp,
+                        "mi_ip": MI_IP, "puerto": PUERTO})
+            return
+
+        if u.path == "/validar":
+            ruta = (q.get("ruta", [""])[0] or "").strip().strip('"')
+            if not ruta:
+                self._json({"existe": False})
+                return
+            try:
+                existe = os.path.isfile(ruta)
+                tam = os.path.getsize(ruta) if existe else 0
+            except OSError:
+                existe, tam = False, 0
+            ext = os.path.splitext(ruta)[1].lstrip(".").lower()
+            self._json({"existe": existe, "tamano": tam, "tipo": ext or "?"})
+            return
+
+        if u.path == "/explorar":
+            ruta = (q.get("ruta", [""])[0] or "").strip()
+            if not ruta:
+                ruta = os.path.expanduser("~")
+            ruta = os.path.abspath(ruta)
+            if not os.path.isdir(ruta):
+                ruta = os.path.dirname(ruta) or os.path.expanduser("~")
+            dirs, archivos = [], []
+            try:
+                for nombre in sorted(os.listdir(ruta), key=lambda s: s.lower()):
+                    if nombre.startswith("."):
+                        continue
+                    completo = os.path.join(ruta, nombre)
+                    if os.path.isdir(completo):
+                        dirs.append(nombre)
+                    elif os.path.splitext(nombre)[1].lower() in (".blend", ".ma", ".mb"):
+                        archivos.append({"nombre": nombre, "tamano": os.path.getsize(completo)})
+            except OSError as e:
+                self._json({"error": str(e), "ruta": ruta, "dirs": [], "archivos": []})
+                return
+            padre = os.path.dirname(ruta)
+            if padre == ruta:
+                padre = ""
+            unidades = []
+            if os.name == "nt":
+                import string
+                for letra in string.ascii_uppercase:
+                    if os.path.exists(letra + ":\\"):
+                        unidades.append(letra + ":\\")
+            self._json({"ruta": ruta, "padre": padre, "dirs": dirs,
+                        "archivos": archivos, "unidades": unidades})
+            return
+
+        if u.path == "/job_activo":
+            jid = q.get("job_id", [""])[0]
+            host = q.get("hostname", [""])[0]
+            with lock:
+                if host and host in nodos:
+                    nodos[host]["ultimo"] = time.time()
+                activo = bool(trabajo and trabajo["id"] == jid and not trabajo.get("cancelado") and not pausado)
+            self._json({"activo": activo})
+            return
+
+        if u.path == "/frame_info":
+            jid = q.get("job_id", [""])[0]
+            try:
+                num = int(q.get("frame", ["0"])[0])
+            except ValueError:
+                num = 0
+            with lock:
+                j, _ = buscar_job(jid)
+                info = j["frames"].get(num) if j else None
+                carpeta = j["carpeta_salida"] if j else ""
+            if not info:
+                self._texto("Frame no encontrado", 404)
+                return
+            ruta = os.path.join(carpeta, info.get("archivo", "")) if info.get("archivo") else ""
+            self._json({
+                "frame": num, "estado": info["estado"], "nodo": info.get("nodo") or "",
+                "detalle": info.get("detalle") or "",
+                "inicio": info.get("inicio_ts") or 0, "fin": info.get("fin_ts") or 0,
+                "duracion": round((info.get("fin_ts") or 0) - (info.get("inicio_ts") or 0), 1)
+                if info.get("fin_ts") and info.get("inicio_ts") else 0,
+                "archivo": info.get("archivo") or "",
+                "tamano": os.path.getsize(ruta) if ruta and os.path.isfile(ruta) else 0,
+            })
+            return
+
+        if u.path == "/frame":
+            jid = q.get("job_id", [""])[0]
+            try:
+                num = int(q.get("frame", ["0"])[0])
+            except ValueError:
+                num = 0
+            with lock:
+                j, _ = buscar_job(jid)
+                info = j["frames"].get(num) if j else None
+                ruta = os.path.join(j["carpeta_salida"], info.get("archivo", "")) if info else ""
+            if not info or not info.get("archivo") or not os.path.isfile(ruta):
+                self._texto("Sin imagen", 404)
+                return
+            tipo = mimetypes.guess_type(ruta)[0] or "application/octet-stream"
+            try:
+                with open(ruta, "rb") as f:
+                    datos = f.read()
+            except OSError:
+                self._texto("No se pudo leer", 500)
+                return
+            self._enviar(datos, tipo)
+            return
+
+        if u.path == "/pedir_tarea":
+            self._json(asignar(q.get("hostname", ["desconocido"])[0]))
+            return
+
+        if u.path == "/descargar_archivo":
+            with lock:
+                j = trabajo or ultimo
+            if not j or not os.path.isfile(j["archivo"]):
+                self._texto("Sin archivo", 404)
+                return
+            tam = os.path.getsize(j["archivo"])
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(tam))
+            self.end_headers()
+            try:
+                with open(j["archivo"], "rb") as f:
+                    while True:
+                        bloque = f.read(262144)
+                        if not bloque:
+                            break
+                        self.wfile.write(bloque)
+            except (BrokenPipeError, ConnectionResetError):
+                log_evento("warn", "Descarga de escena interrumpida por un agente")
+            return
+
+        self._texto("No encontrado", 404)
+
+    # ---- POST
+    def do_POST(self):
+        global trabajo, ultimo, pausado
+        u = urllib.parse.urlparse(self.path)
+        try:
+            largo = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            largo = 0
+
+        if u.path == "/registrar":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            h = datos.get("hostname", "?")
+            with lock:
+                n = nodos.setdefault(h, {})
+                n.update(datos)
+                n["ip"] = self.client_address[0]
+                n["cpu"] = datos.get("cpu_cores", n.get("cpu", "?"))
+                n["ultimo"] = time.time()
+                n["registrado"] = True
+                n.setdefault("frames", 0)
+                if datos.get("arranque") and trabajo:
+                    for num, f in trabajo["frames"].items():
+                        if f["estado"] == "en_proceso" and f.get("nodo") == h:
+                            f["estado"] = "pendiente"
+                            f["inicio_ts"] = 0
+                            log_evento("warn", "Frame %s liberado (%s se reinicio)" % (num, h))
+                guardar_estado()
+            log_evento("info", "%s conectado desde %s - %s hilos - %s" %
+                       (h, self.client_address[0], datos.get("cpu_cores"), datos.get("gpu")))
+            if not datos.get("blender") and not datos.get("maya"):
+                log_evento("warn", "%s no tiene Blender ni Maya detectados" % h)
+            self._texto("OK")
+            return
+
+        if u.path == "/nuevo_trabajo":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            try:
+                j = crear_job(datos)
+            except ValueError as e:
+                self._texto("ERROR: %s" % e, 400)
+                return
+            if (j["software"] == "blender" and j.get("version") not in ("auto", "", None)
+                    and not any(j["version"] in (n.get("blenders") or {}) for n in nodos.values())):
+                for plat in {n.get("plataforma") or "windows" for n in nodos.values()} or {"windows"}:
+                    preparar_software(j["version"], plat)
+            with lock:
+                cola.append(j)
+                pos = len(cola)
+                if not trabajo:
+                    log_evento("info", "Encolado %s (frames %s-%s)" % (os.path.basename(j["archivo"]), j["inicio"], j["fin"]))
+                else:
+                    log_evento("info", "Encolado %s en posicion %d" % (os.path.basename(j["archivo"]), pos))
+                guardar_estado()
+            self._texto("Encolado en posicion %d: %d frames." % (pos, len(j["frames"])))
+            return
+
+        if u.path == "/cola_mover":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            jid = datos.get("id")
+            direccion = datos.get("dir", "up")
+            with lock:
+                for i, j in enumerate(cola):
+                    if j["id"] == jid:
+                        if direccion == "up" and i > 0:
+                            cola[i - 1], cola[i] = cola[i], cola[i - 1]
+                        elif direccion == "down" and i < len(cola) - 1:
+                            cola[i + 1], cola[i] = cola[i], cola[i + 1]
+                        elif direccion == "top":
+                            cola.insert(0, cola.pop(i))
+                        guardar_estado()
+                        break
+            self._texto("OK")
+            return
+
+        if u.path == "/cola_eliminar":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            jid = datos.get("id")
+            eliminado = None
+            with lock:
+                for i, j in enumerate(cola):
+                    if j["id"] == jid:
+                        eliminado = cola.pop(i)
+                        break
+                guardar_estado()
+            if eliminado:
+                log_evento("warn", "Quitado de la cola: %s" % os.path.basename(eliminado["archivo"]))
+            self._texto("Eliminado de la cola." if eliminado else "No estaba en la cola.")
+            return
+
+        if u.path == "/cancelar_trabajo":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            jid = datos.get("id") or (trabajo["id"] if trabajo else None)
+            with lock:
+                j, _ = buscar_job(jid) if jid else (None, "")
+                if j and j is trabajo:
+                    j["cancelado"] = True
+                    for f in j["frames"].values():
+                        if f["estado"] != "completado":
+                            f["estado"] = "error"
+                            f["detalle"] = "cancelado por el usuario"
+                    log_evento("warn", "Trabajo cancelado: %s" % os.path.basename(j["archivo"]))
+                    guardar_estado()
+                elif j:
+                    for i, x in enumerate(cola):
+                        if x["id"] == j["id"]:
+                            cola.pop(i)
+                            log_evento("warn", "Trabajo quitado de la cola: %s" % os.path.basename(j["archivo"]))
+                            break
+                    guardar_estado()
+            self._texto("Trabajo cancelado. Los agentes detienen el render en segundos.")
+            return
+
+        if u.path == "/reintentar":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            jid = datos.get("job_id", "")
+            frames = datos.get("frames")
+            with lock:
+                j, donde = buscar_job(jid)
+                if not j:
+                    self._texto("Trabajo no encontrado", 404)
+                    return
+                if donde == "ultimo":
+                    historial[:] = [x for x in historial if x["id"] != jid]
+                    trabajo = j
+                    ultimo = None
+                    j["iniciado_ts"] = time.time()
+                    j["cancelado"] = False
+                elif donde == "activo":
+                    j["cancelado"] = False
+                else:
+                    self._texto("Solo se puede reintentar el trabajo activo o el ultimo.", 400)
+                    return
+                objetivos = frames if frames else [n for n, f in j["frames"].items() if f["estado"] == "error"]
+                n_ok = 0
+                for num in objetivos:
+                    f = j["frames"].get(int(num))
+                    if f and f["estado"] in ("error", "completado", "pendiente"):
+                        f.update(estado="pendiente", nodo=None, inicio_ts=0, fin_ts=0,
+                                 intentos=0, detalle="")
+                        n_ok += 1
+                guardar_estado()
+            log_evento("info", "Reintentando %d frame(s) de %s" % (n_ok, os.path.basename(j["archivo"])))
+            self._texto("Reintentando %d frame(s)." % n_ok)
+            return
+
+        if u.path == "/nodo_pausa":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            h = datos.get("hostname", "")
+            with lock:
+                if h in nodos:
+                    nodos[h]["pausado"] = bool(datos.get("pausado"))
+                    guardar_estado()
+                    log_evento("info", "%s %s" % (h, "pausado" if nodos[h]["pausado"] else "reanudado"))
+            self._texto("OK")
+            return
+
+        if u.path == "/pausar":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            with lock:
+                pausado = bool(datos.get("pausado"))
+                guardar_estado()
+            log_evento("warn" if pausado else "info", "Reparto %s" % ("pausado" if pausado else "reanudado"))
+            self._texto("Reparto pausado." if pausado else "Reparto reanudado.")
+            return
+
+        if u.path == "/subir_resultado":
+            frame = int(self.headers.get("X-Frame", "0"))
+            jid = self.headers.get("X-Job", "")
+            nombre = os.path.basename(self.headers.get("X-Filename", "frame_%04d.png" % frame))
+            host = self.headers.get("X-Hostname", "?")
+
+            with lock:
+                j, donde = buscar_job(jid)
+                carpeta = j["carpeta_salida"] if j else None
+            if not j or not carpeta:
+                self._cuerpo(largo)
+                self._texto("Trabajo no encontrado", 404)
+                return
+
+            destino = os.path.join(carpeta, nombre)
+            parcial = destino + ".part"
+            recibido = 0
+            try:
+                self.connection.settimeout(300)
+                with open(parcial, "wb") as f:
+                    restante = largo
+                    while restante > 0:
+                        bloque = self.rfile.read(min(262144, restante))
+                        if not bloque:
+                            break
+                        f.write(bloque)
+                        recibido += len(bloque)
+                        restante -= len(bloque)
+                if recibido != largo:
+                    raise OSError("Se recibieron %d de %d bytes" % (recibido, largo))
+                os.replace(parcial, destino)
+            except OSError as e:
+                try:
+                    os.remove(parcial)
+                except OSError:
+                    pass
+                self._texto("Error al escribir: %s" % e, 500)
+                return
+
+            with lock:
+                if frame in j["frames"] and recibido:
+                    f = j["frames"][frame]
+                    f["estado"] = "completado"
+                    f["detalle"] = ""
+                    f["archivo"] = nombre
+                    f["fin_ts"] = time.time()
+                    guardar_estado()
+                    log_evento("ok", "Frame %s listo en %s - %s (%d KB)" %
+                               (frame, host, nombre, recibido // 1024))
+            self._texto("OK")
+            return
+
+        if u.path == "/reportar_error":
+            datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            frame = int(datos.get("frame", 0))
+            jid = datos.get("job_id", "")
+            with lock:
+                j, _ = buscar_job(jid)
+                if j and frame in j["frames"] and j["frames"][frame]["estado"] != "completado":
+                    j["frames"][frame]["estado"] = "error"
+                    j["frames"][frame]["detalle"] = str(datos.get("detalle", ""))[:400]
+                    guardar_estado()
+            log_evento("err", "Frame %s fallo en %s: %s" %
+                       (frame, datos.get("hostname"), str(datos.get("detalle"))[:160]))
+            self._texto("OK")
+            return
+
+        if u.path == "/abrir_carpeta":
+            datos = {}
+            try:
+                if largo:
+                    datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+            except ValueError:
+                pass
+            with lock:
+                j, _ = buscar_job(datos.get("job_id", "")) if datos.get("job_id") else (None, "")
+                destino = (j or trabajo or ultimo or {}).get("carpeta_salida", CARPETA_SALIDA)
+            if not os.path.isdir(destino):
+                destino = CARPETA_SALIDA
+            try:
+                if os.name == "nt":
+                    os.startfile(destino)
+                else:
+                    subprocess.Popen(["xdg-open", destino])
+                self._texto("Abriendo %s" % destino)
+            except Exception as e:
+                self._texto("No pude abrirla: %s" % e, 500)
+            return
+
+        self._texto("No encontrado", 404)
+
+    def log_message(self, fmt, *args):
+        pass
+
+
+def abrir_navegador():
+    url = "http://localhost:%s" % PUERTO
+    if os.name == "nt":
+        for base in (os.environ.get("PROGRAMFILES(X86)", ""), os.environ.get("PROGRAMFILES", "")):
+            if not base:
+                continue
+            for rel in ("Microsoft\\Edge\\Application\\msedge.exe",
+                        "Google\\Chrome\\Application\\chrome.exe"):
+                exe = os.path.join(base, rel)
+                if os.path.exists(exe):
+                    try:
+                        subprocess.Popen([exe, "--app=" + url, "--window-size=1440,920"])
+                        return
+                    except OSError:
+                        pass
+    if not webbrowser.open(url):
+        log_evento("warn", "Abre el panel en el navegador: %s" % url)
+
+
+def responder_descubrimiento():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+    try:
+        s.bind(("", PUERTO_UDP))
+    except OSError as e:
+        log_evento("warn", "No pude abrir UDP %s (%s). Los agentes usaran maestro.txt." % (PUERTO_UDP, e))
+        return
+    while True:
+        try:
+            datos, addr = s.recvfrom(1024)
+            if not datos.startswith(b"RENDERFARM_DISCOVER"):
+                continue
+            tmp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                tmp.connect((addr[0], 9))
+                mi = tmp.getsockname()[0]
+            except OSError:
+                mi = MI_IP
+            finally:
+                tmp.close()
+            s.sendto(("RENDERFARM_MASTER %s %s" % (mi, PUERTO)).encode(), addr)
+        except OSError:
+            continue
+
+
+def escribir_ip_para_agentes():
+    ruta = os.path.join(BASE, "maestro.txt")
+    valor = ""
+    if os.path.exists(ruta):
+        with open(ruta, encoding="utf-8", errors="ignore") as f:
+            for linea in f:
+                linea = linea.split("#")[0].strip()
+                if linea:
+                    valor = linea
+                    break
+    if not valor:
+        with open(ruta, "w", encoding="utf-8") as f:
+            f.write("# IP o nombre del PC maestro. Generado automaticamente.\n%s\n" % MI_IP)
+
+
+def main():
+    cargar_estado()
+    threading.Thread(target=responder_descubrimiento, daemon=True).start()
+    threading.Thread(target=planificador, daemon=True).start()
+    escribir_ip_para_agentes()
+
+    servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
+    servidor.daemon_threads = True
+
+    print("")
+    print("  RENDERFARM - MAESTRO")
+    print("  " + "-" * 46)
+    print("  Panel      http://localhost:%s" % PUERTO)
+    print("  Agentes    %s:%s" % (MI_IP, PUERTO))
+    print("  Salida     %s" % CARPETA_SALIDA)
+    print("  " + "-" * 46)
+    if trabajo:
+        log_evento("info", "Trabajo recuperado: %s" % os.path.basename(trabajo["archivo"]))
+    if cola:
+        log_evento("info", "%d trabajo(s) en cola" % len(cola))
+    log_evento("info", "Maestro escuchando (UDP %s para autodescubrimiento)" % PUERTO_UDP)
+    print("")
+
+    threading.Timer(1.0, abrir_navegador).start()
+    try:
+        servidor.serve_forever()
+    except KeyboardInterrupt:
+        print("\nMaestro detenido.")
+
+
+if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+    main()

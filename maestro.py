@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 RenderFarm Local - MAESTRO
-Cola de trabajos, panel web, reparto de frames y galeria de resultados.
+Cola de trabajos, panel web, mapa visual de sala, reparto de frames y galeria.
 Solo libreria estandar de Python (funciona con Python Embeddable).
 """
 import json
@@ -25,16 +25,26 @@ BASE = os.path.dirname(os.path.abspath(__file__))
 PANEL = os.path.join(BASE, "panel.html")
 CARPETA_SALIDA = os.path.join(BASE, "renders_terminados")
 ARCHIVO_ESTADO = os.path.join(BASE, "estado_trabajo.json")
+ARCHIVO_MAPA = os.path.join(BASE, "mapa_sala.json")
 os.makedirs(CARPETA_SALIDA, exist_ok=True)
 
 lock = threading.Lock()
 trabajo = None      # trabajo en curso
 ultimo = None       # ultimo trabajo terminado
 cola = []           # trabajos esperando
-historial = []      # trabajos anteriores (maximo 3)
+historial = []      # trabajos anteriores (maximo 5)
 nodos = {}
 eventos = []
 pausado = False     # pausa global: no se asignan frames nuevos
+
+MAPA_DEFECTO = {
+    "nombre": "Sala de Clases",
+    "filas": 5,
+    "columnas": 6,
+    "frente": "Pizarra / Proyector",
+    "celdas": {}
+}
+mapa_sala = dict(MAPA_DEFECTO)
 
 # ---------------------------------------------------------- software
 CARPETA_SOFTWARE = os.path.join(BASE, "cache_software")
@@ -189,7 +199,77 @@ def ip_local():
 
 
 MI_IP = ip_local()
+MI_HOSTNAME = socket.gethostname().split(".")[0].upper()
 CONTADOR = [0]
+
+
+# ---------------------------------------------------------------- mapa sala
+def validar_mapa(datos):
+    if not isinstance(datos, dict):
+        raise ValueError("Formato de mapa invalido")
+    filas = max(1, min(20, int(datos.get("filas", 5))))
+    columnas = max(1, min(20, int(datos.get("columnas", 6))))
+    nombre = str(datos.get("nombre") or "Sala de Clases").strip()[:80]
+    frente = str(datos.get("frente") or "Pizarra / Proyector").strip()[:80]
+    celdas_in = datos.get("celdas") or {}
+    celdas_out = {}
+    if isinstance(celdas_in, dict):
+        for k, v in celdas_in.items():
+            if not isinstance(v, dict):
+                continue
+            m = re.match(r"^(\d+),(\d+)$", str(k))
+            if not m:
+                continue
+            r, c = int(m.group(1)), int(m.group(2))
+            if r < 0 or r >= filas or c < 0 or c >= columnas:
+                continue
+            tipo = v.get("tipo", "pc")
+            if tipo not in ("pc", "docente", "obstaculo"):
+                continue
+            celda = {
+                "tipo": tipo,
+                "etiqueta": str(v.get("etiqueta") or "").strip()[:30],
+            }
+            if tipo == "pc":
+                celda["hostname"] = str(v.get("hostname") or "").strip().upper()[:64]
+            celdas_out["%d,%d" % (r, c)] = celda
+    return {
+        "nombre": nombre,
+        "filas": filas,
+        "columnas": columnas,
+        "frente": frente,
+        "celdas": celdas_out,
+    }
+
+
+def guardar_mapa():
+    tmp = ARCHIVO_MAPA + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(mapa_sala, f, indent=2, ensure_ascii=False)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, ARCHIVO_MAPA)
+    except OSError:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except OSError:
+            pass
+
+
+def cargar_mapa():
+    global mapa_sala
+    if not os.path.exists(ARCHIVO_MAPA):
+        mapa_sala = dict(MAPA_DEFECTO)
+        mapa_sala["celdas"] = {}
+        return
+    try:
+        with open(ARCHIVO_MAPA, encoding="utf-8") as f:
+            mapa_sala = validar_mapa(json.load(f))
+    except (OSError, ValueError):
+        mapa_sala = dict(MAPA_DEFECTO)
+        mapa_sala["celdas"] = {}
 
 
 # ---------------------------------------------------------------- estado
@@ -248,7 +328,7 @@ def nuevo_id():
 
 
 def resumen_de(j):
-    """Resumen de un trabajo para el panel. Sin inventar nada."""
+    """Resumen de un trabajo para el panel."""
     if not j:
         return None
     frames = j["frames"]
@@ -337,9 +417,9 @@ def resumen_nodos():
     ahora = time.time()
     en_proceso = {}
     if trabajo:
-        for n, f in trabajo["frames"].items():
+        for num, f in trabajo["frames"].items():
             if f["estado"] == "en_proceso" and f.get("nodo"):
-                en_proceso[f["nodo"]] = en_proceso.get(f["nodo"], 0) + 1
+                en_proceso[f["nodo"]] = num
 
     hechos = {}
     ref = trabajo or ultimo
@@ -385,6 +465,7 @@ def resumen_nodos():
             "mayas": sorted((n.get("mayas") or {}), reverse=True),
             "pausado": bool(n.get("pausado")),
             "estado": estado,
+            "frame_actual": en_proceso.get(h),
             "frames": hechos.get(h, 0),
             "aporte": round(hechos.get(h, 0) * 100.0 / total_hechos) if total_hechos else 0,
             "visto": round(ahora - visto) if visto else None,
@@ -476,7 +557,7 @@ def planificador():
                 if r["terminado"]:
                     ultimo = trabajo
                     historial.insert(0, trabajo)
-                    del historial[3:]
+                    del historial[5:]
                     log_evento("ok" if not r["errores"] else "warn",
                                "Trabajo terminado: %s (%d/%d, %d errores)" %
                                (r["archivo"], r["completados"], r["total"], r["errores"]))
@@ -594,7 +675,6 @@ def leer_panel():
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
-    # ---- helpers
     def _enviar(self, cuerpo, tipo, codigo=200):
         self.send_response(codigo)
         self.send_header("Content-Type", tipo)
@@ -607,7 +687,8 @@ class Handler(BaseHTTPRequestHandler):
             pass
 
     def _json(self, data, codigo=200):
-        self._enviar(json.dumps(data).encode("utf-8"), "application/json; charset=utf-8", codigo)
+        self._enviar(json.dumps(data, ensure_ascii=False).encode("utf-8"),
+                     "application/json; charset=utf-8", codigo)
 
     def _texto(self, txt, codigo=200):
         self._enviar(txt.encode("utf-8"), "text/plain; charset=utf-8", codigo)
@@ -633,9 +714,15 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if u.path == "/identificar":
-            self._json({"servicio": "renderfarm-local", "version": 3,
-                        "hostname": socket.gethostname().split(".")[0].upper(),
+            self._json({"servicio": "renderfarm-local", "version": 4,
+                        "hostname": MI_HOSTNAME,
                         "puerto": PUERTO, "mi_ip": MI_IP})
+            return
+
+        if u.path == "/mapa_sala":
+            with lock:
+                copia = json.loads(json.dumps(mapa_sala))
+            self._json(copia)
             return
 
         if u.path == "/software":
@@ -695,7 +782,7 @@ class Handler(BaseHTTPRequestHandler):
                 pp = pausado
             self._json({"trabajo": r, "ultimo": u2, "cola": c, "historial": h, "nodos": n,
                         "eventos": ev, "versiones": vv, "pausado": pp,
-                        "mi_ip": MI_IP, "puerto": PUERTO})
+                        "mi_ip": MI_IP, "mi_hostname": MI_HOSTNAME, "puerto": PUERTO})
             return
 
         if u.path == "/validar":
@@ -751,7 +838,8 @@ class Handler(BaseHTTPRequestHandler):
             with lock:
                 if host and host in nodos:
                     nodos[host]["ultimo"] = time.time()
-                activo = bool(trabajo and trabajo["id"] == jid and not trabajo.get("cancelado") and not pausado)
+                # Pausar reparto no mata los frames que ya estan renderizando; solo cancelar lo hace
+                activo = bool(trabajo and trabajo["id"] == jid and not trabajo.get("cancelado"))
             self._json({"activo": activo})
             return
 
@@ -808,8 +896,9 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         if u.path == "/descargar_archivo":
+            jid = q.get("job_id", [""])[0]
             with lock:
-                j = trabajo or ultimo
+                j = buscar_job(jid)[0] if jid else (trabajo or ultimo)
             if not j or not os.path.isfile(j["archivo"]):
                 self._texto("Sin archivo", 404)
                 return
@@ -833,19 +922,36 @@ class Handler(BaseHTTPRequestHandler):
 
     # ---- POST
     def do_POST(self):
-        global trabajo, ultimo, pausado
+        global trabajo, ultimo, pausado, mapa_sala
         u = urllib.parse.urlparse(self.path)
         try:
             largo = int(self.headers.get("Content-Length", 0))
         except ValueError:
             largo = 0
 
+        if u.path == "/mapa_sala":
+            try:
+                datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+                nuevo = validar_mapa(datos)
+            except (ValueError, UnicodeDecodeError) as e:
+                self._json({"ok": False, "error": str(e)}, 400)
+                return
+            with lock:
+                mapa_sala = nuevo
+                guardar_mapa()
+            total_pcs = sum(1 for c in nuevo["celdas"].values() if c.get("tipo") == "pc")
+            log_evento("ok", "Mapa de sala guardado: %s (%dx%d, %d PCs)" %
+                       (nuevo["nombre"], nuevo["filas"], nuevo["columnas"], total_pcs))
+            self._json({"ok": True, "mapa": nuevo})
+            return
+
         if u.path == "/registrar":
             datos = json.loads(self._cuerpo(largo).decode("utf-8"))
-            h = datos.get("hostname", "?")
+            h = datos.get("hostname", "?").upper()
             with lock:
                 n = nodos.setdefault(h, {})
                 n.update(datos)
+                n["hostname"] = h
                 n["ip"] = self.client_address[0]
                 n["cpu"] = datos.get("cpu_cores", n.get("cpu", "?"))
                 n["ultimo"] = time.time()
@@ -1154,6 +1260,7 @@ def escribir_ip_para_agentes():
 
 def main():
     cargar_estado()
+    cargar_mapa()
     threading.Thread(target=responder_descubrimiento, daemon=True).start()
     threading.Thread(target=planificador, daemon=True).start()
     escribir_ip_para_agentes()
@@ -1162,10 +1269,11 @@ def main():
     servidor.daemon_threads = True
 
     print("")
-    print("  RENDERFARM - MAESTRO")
+    print("  RENDERFARM - MAESTRO (%s)" % MI_HOSTNAME)
     print("  " + "-" * 46)
     print("  Panel      http://localhost:%s" % PUERTO)
     print("  Agentes    %s:%s" % (MI_IP, PUERTO))
+    print("  Mapa sala  %s" % ARCHIVO_MAPA)
     print("  Salida     %s" % CARPETA_SALIDA)
     print("  " + "-" * 46)
     if trabajo:

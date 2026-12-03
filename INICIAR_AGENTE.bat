@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 title RenderFarm - AGENTE %COMPUTERNAME%
 cd /d "%~dp0"
 set PYTHONUTF8=1

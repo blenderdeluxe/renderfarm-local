@@ -21,8 +21,12 @@ ESTRUCTURA
     escanear_red.py         <- opcional, inventario de la sala
     INICIAR_MAESTRO.bat
     INICIAR_AGENTE.bat
+    INICIAR_MAESTRO_SILENCIOSO.vbs   <- arranca sin ventana negra
+    INICIAR_AGENTE_SILENCIOSO.vbs
+    CREAR_ACCESOS_DIRECTOS.bat       <- crea los accesos del Escritorio
     maestro.txt             <- IP o nombre del maestro (se rellena solo)
     maestro_cache.txt       <- ultimo maestro encontrado (lo escribe el agente)
+    mapa_sala.json          <- distribucion de los PCs en la sala
     renders_terminados\     <- imagenes, una carpeta por trabajo
     cache_software\         <- Blender descargado una vez para toda la sala
     cache_agente\           <- escenas descargadas en cada PC
@@ -30,6 +34,9 @@ ESTRUCTURA
 
 QUE HACE EL PANEL
   Monitor    progreso, ETA, mapa de frames, grafico de tiempos y actividad
+  Mapa       distribucion de los PCs en la sala: quien esta conectado,
+             quien renderiza y donde. Se edita, se respalda y se importa
+             como JSON (mapa_sala.json)
   Cola       agregar trabajos, reordenar, poner primero, quitar, historial
   Equipos    estado, versiones instaladas, aporte de cada PC, pausar/reanudar
   Galeria    miniaturas de los frames; clic abre el inspector
@@ -102,6 +109,12 @@ USO
 3. En el panel, pestana Cola: "Buscar...", elige la escena, software,
    version, motor, formato, rango y timeout. "Agregar a la cola".
 4. Sigue el progreso en Monitor y revisa resultados en Galeria.
+
+SIN VENTANA NEGRA (opcional)
+  INICIAR_MAESTRO_SILENCIOSO.vbs y INICIAR_AGENTE_SILENCIOSO.vbs arrancan
+  lo mismo sin consola visible. CREAR_ACCESOS_DIRECTOS.bat crea en el
+  Escritorio los accesos "RenderFarm Maestro" y "RenderFarm Agente" para
+  que el alumno solo haga doble clic en el icono.
 
 
 REGLAS IMPORTANTES

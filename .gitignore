@@ -2,8 +2,12 @@
 __pycache__/
 *.pyc
 cache_software/
+cache_agente/
 renders_terminados/
 estado_trabajo.json
+mapa_sala.json
+maestro_cache.txt
+nodos_sala.json
 *.log
 maestro.txt.local
 

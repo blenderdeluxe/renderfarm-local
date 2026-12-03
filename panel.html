@@ -4,13 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="dark">
-<title>RenderFarm</title>
+<title>RenderFarm Studio</title>
 <style>
   :root{
-    --bg:#0b0d12; --panel:#141822; --panel2:#0f1219; --line:#212836; --line2:#2c3546;
-    --ink:#e8ebf3; --muted:#8b93a7; --faint:#5b6376;
-    --accent:#4c8dff; --ok:#4ade80; --run:#fbbf24; --err:#f87171;
-    --r:10px; --r-sm:6px;
+    --bg:#090b10; --panel:#121620; --panel2:#0d1017; --panel3:#181e2c;
+    --line:#1f2635; --line2:#2b3549;
+    --ink:#edf0f7; --muted:#8f98ad; --faint:#5a6378;
+    --accent:#4f8cff; --accent2:#7aa8ff;
+    --ok:#34d399; --run:#fbbf24; --err:#f87171; --warn:#f59e0b;
+    --r:11px; --r-sm:7px;
   }
   *{box-sizing:border-box}
   [hidden]{display:none !important}
@@ -24,69 +26,76 @@
   button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
   /* ---------- shell ---------- */
-  .app{display:grid;grid-template-columns:236px minmax(0,1fr);min-height:100vh}
+  .app{display:grid;grid-template-columns:244px minmax(0,1fr);min-height:100vh}
   .side{position:sticky;top:0;height:100vh;display:flex;flex-direction:column;gap:18px;
-        padding:18px 14px;background:#0a0c11;border-right:1px solid var(--line)}
-  .brand{display:flex;align-items:center;gap:10px;padding:2px 6px 0}
-  .mark{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;
-        background:var(--accent);color:#08101f;font-weight:700;font-size:12px;letter-spacing:.5px}
-  .bname{font-weight:600;font-size:14px}
+        padding:18px 14px;background:#080a0f;border-right:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:11px;padding:4px 6px 2px}
+  .mark{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+        background:linear-gradient(135deg,#4f8cff,#2563eb);color:#fff;font-weight:700;font-size:12.5px;
+        letter-spacing:.5px;box-shadow:0 4px 14px rgba(79,140,255,.32)}
+  .bname{font-weight:650;font-size:14.5px;letter-spacing:-.01em}
   .bsub{font-size:11px;color:var(--faint)}
-  nav{display:flex;flex-direction:column;gap:2px}
+  nav{display:flex;flex-direction:column;gap:3px}
   .nav{display:flex;align-items:center;justify-content:space-between;gap:8px;
-       padding:9px 11px;border-radius:7px;color:var(--muted);font-size:13px;text-align:left;transition:background .12s,color .12s}
-  .nav:hover{background:#141a25;color:var(--ink)}
-  .nav.active{background:#1a2130;color:var(--ink);font-weight:600}
-  .badge{font-size:10.5px;color:var(--muted);background:#1e2534;border-radius:20px;padding:1px 7px}
-  .nav.active .badge{background:#2a3550;color:#bcd0ff}
-  .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;padding:0 4px}
-  .addr{font-size:11px;color:var(--faint);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+       padding:9px 12px;border-radius:8px;color:var(--muted);font-size:13px;text-align:left;
+       transition:background .12s,color .12s}
+  .nav:hover{background:#131824;color:var(--ink)}
+  .nav.active{background:linear-gradient(90deg,rgba(79,140,255,.16),rgba(79,140,255,.04));
+              color:var(--ink);font-weight:600;box-shadow:inset 2px 0 0 var(--accent)}
+  .badge{font-size:10.5px;color:var(--muted);background:#1b2232;border-radius:20px;padding:1px 7px}
+  .nav.active .badge{background:#253556;color:#c7d9ff}
+  .side-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px;padding:10px 6px 0;
+             border-top:1px solid var(--line)}
+  .addr{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .side-actions{display:flex;gap:6px;flex-wrap:wrap}
 
-  .main{min-width:0;padding:20px 26px 70px}
-  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:18px;flex-wrap:wrap}
-  .head h1{margin:0;font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .main{min-width:0;padding:22px 28px 72px}
+  .head{display:flex;align-items:flex-end;justify-content:space-between;gap:16px;margin-bottom:20px;flex-wrap:wrap}
+  .head h1{margin:0;font-size:21px;font-weight:650;letter-spacing:-.015em}
   .head .sub{color:var(--faint);font-size:12px;margin-top:2px}
   .head-actions{display:flex;gap:8px;flex-wrap:wrap}
 
-  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:32px;padding:0 12px;
-       border-radius:var(--r-sm);border:1px solid var(--line2);color:var(--muted);font-size:12.5px;
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:33px;padding:0 13px;
+       border-radius:var(--r-sm);border:1px solid var(--line2);background:#131823;color:#cdd5e5;font-size:12.5px;
        transition:background .12s,color .12s,border-color .12s;white-space:nowrap}
-  .btn:hover{background:#1a202c;color:var(--ink)}
-  .btn-primary{background:var(--accent);border-color:var(--accent);color:#08101f;font-weight:600}
-  .btn-primary:hover{background:#5f9bff;color:#08101f}
-  .btn-danger{border-color:#5b2b32;color:#ffb4b4}
-  .btn-danger:hover{background:#2a171b;color:#ffd0d0}
-  .btn-warn{border-color:#5c4a1f;color:#f8d48a}
-  .btn-sm{min-height:26px;padding:0 8px;font-size:11.5px}
-  .btn:disabled{opacity:.45;cursor:not-allowed}
+  .btn:hover{background:#1c2333;color:#fff;border-color:#3a465f}
+  .btn-primary{background:var(--accent);border-color:var(--accent);color:#061022;font-weight:600}
+  .btn-primary:hover{background:#689dff;border-color:#689dff;color:#061022}
+  .btn-ok{background:#15382c;border-color:#26684f;color:#9ef0cc;font-weight:600}
+  .btn-ok:hover{background:#1c4a3a;color:#c7fae2}
+  .btn-danger{background:#241317;border-color:#5b2b32;color:#ffb4b4}
+  .btn-danger:hover{background:#341a20;color:#ffd4d4}
+  .btn-warn{background:#261f10;border-color:#5c4a1f;color:#f8d48a}
+  .btn-sm{min-height:27px;padding:0 9px;font-size:11.5px}
+  .btn:disabled{opacity:.42;cursor:not-allowed}
 
   /* ---------- cards / stats ---------- */
   .stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--line);
          border-radius:var(--r);background:var(--panel);margin-bottom:16px;overflow:hidden}
-  .stat{padding:12px 16px;border-right:1px solid var(--line)}
+  .stat{padding:13px 18px;border-right:1px solid var(--line)}
   .stat:last-child{border-right:0}
   .stat .k{display:block;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--faint)}
-  .stat .v{display:block;margin-top:2px;font-size:20px;font-weight:600;letter-spacing:-.01em}
+  .stat .v{display:block;margin-top:3px;font-size:21px;font-weight:650;letter-spacing:-.015em}
   .stat .v small{font-size:12px;font-weight:500;color:var(--muted);margin-left:3px}
 
   .card{background:var(--panel);border:1px solid var(--line);border-radius:var(--r);margin-bottom:16px}
-  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 16px;border-bottom:1px solid var(--line)}
-  .card-head h2{margin:0;font-size:11.5px;font-weight:600;letter-spacing:.05em;text-transform:uppercase;color:#b9c2d6}
-  .card-body{padding:16px}
-  .tag{font-size:10.5px;color:var(--muted);border:1px solid var(--line2);border-radius:20px;padding:1px 8px;margin-left:6px}
-  .tag.ok{color:#9ae6b4;border-color:#2c5b40}
-  .tag.run{color:#f8d48a;border-color:#5c4a1f}
-  .tag.err{color:#fcb3b3;border-color:#5b2b32}
+  .card-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:13px 18px;
+             border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .card-head h2{margin:0;font-size:11.5px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:#b9c2d6}
+  .card-body{padding:18px}
+  .tag{font-size:10.5px;color:var(--muted);border:1px solid var(--line2);border-radius:20px;padding:2px 9px;margin-left:6px}
+  .tag.ok{color:#9ae6b4;border-color:#265b42;background:rgba(52,211,153,.08)}
+  .tag.run{color:#f8d48a;border-color:#5c4a1f;background:rgba(251,191,36,.08)}
+  .tag.err{color:#fcb3b3;border-color:#5b2b32;background:rgba(248,113,113,.08)}
 
   /* ---------- job ---------- */
   .job-head{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;margin-bottom:2px}
-  .job-head strong{font-size:14.5px;font-weight:600}
-  .bar{height:7px;border-radius:4px;background:#222a38;overflow:hidden;margin:12px 0 8px}
+  .job-head strong{font-size:15px;font-weight:650}
+  .bar{height:8px;border-radius:5px;background:#202838;overflow:hidden;margin:12px 0 8px}
   .bar>div{height:100%;width:0;background:var(--accent);transition:width .35s ease}
   .job-meta{display:flex;justify-content:space-between;gap:12px;font-size:12px;color:var(--muted);flex-wrap:wrap}
   .strip{display:grid;grid-template-columns:repeat(auto-fill,minmax(10px,1fr));gap:3px;margin-top:14px;max-height:110px;overflow:auto}
-  .cell{height:14px;border-radius:3px;background:#242b39;padding:0;border:0;cursor:pointer}
+  .cell{height:14px;border-radius:3px;background:#232b3a;padding:0;border:0;cursor:pointer}
   .cell:hover{outline:1px solid #6f8dc4;outline-offset:1px}
   .cell.ok{background:var(--ok)} .cell.run{background:var(--run)} .cell.err{background:var(--err)}
   .legend{display:flex;gap:14px;margin-top:9px;font-size:11px;color:var(--faint);flex-wrap:wrap}
@@ -98,14 +107,14 @@
   .job-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
   .out{margin-top:12px;font-size:11px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .spark{display:block;width:100%;height:44px;margin-top:12px}
-  .spark path{fill:none;stroke:var(--accent);stroke-width:1.4;vector-effect:non-scaling-stroke}
-  .spark .area{fill:rgba(76,141,255,.10);stroke:none}
+  .spark path{fill:none;stroke:var(--accent);stroke-width:1.5;vector-effect:non-scaling-stroke}
+  .spark .area{fill:rgba(79,140,255,.10);stroke:none}
   .spark-meta{display:flex;justify-content:space-between;font-size:10.5px;color:var(--faint);margin-top:2px}
-  .empty{padding:26px 16px;color:var(--faint);font-size:12.5px;text-align:center}
+  .empty{padding:28px 16px;color:var(--faint);font-size:12.5px;text-align:center}
 
   /* ---------- log ---------- */
-  .log{max-height:300px;overflow:auto;padding:6px 0}
-  .log-row{display:grid;grid-template-columns:62px 10px 1fr;gap:8px;align-items:baseline;padding:4px 16px;font-size:12px}
+  .log{max-height:290px;overflow:auto;padding:6px 0}
+  .log-row{display:grid;grid-template-columns:62px 10px 1fr;gap:8px;align-items:baseline;padding:4px 18px;font-size:12px}
   .log-row .t{color:var(--faint);font-size:11px}
   .log-row .d{width:6px;height:6px;border-radius:50%;background:var(--faint);margin-top:5px}
   .log-row.ok .d{background:var(--ok)} .log-row.run .d{background:var(--run)}
@@ -128,36 +137,118 @@
 
   /* ---------- queue ---------- */
   .q-row{display:grid;grid-template-columns:30px minmax(0,1fr) auto auto;gap:10px;align-items:center;
-         padding:10px 16px;border-bottom:1px solid #1b202c}
+         padding:10px 18px;border-bottom:1px solid #1b202c}
   .q-row:last-child{border-bottom:0}
   .q-pos{font-size:11px;color:var(--faint);text-align:center}
   .q-name{font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .q-sub{font-size:11px;color:var(--faint);margin-top:1px}
   .q-actions{display:flex;gap:4px}
-  .icon{width:26px;height:26px;border-radius:5px;border:1px solid var(--line2);color:var(--muted);font-size:12px;line-height:1}
+  .icon{width:27px;height:27px;border-radius:6px;border:1px solid var(--line2);color:var(--muted);font-size:12px;line-height:1;display:grid;place-items:center}
   .icon:hover{background:#1c2330;color:var(--ink)}
   .icon:disabled{opacity:.3;cursor:default;background:none}
-  .hist{display:flex;justify-content:space-between;gap:10px;padding:8px 16px;border-bottom:1px solid #1b202c;font-size:12px}
+  .hist{display:flex;justify-content:space-between;gap:10px;padding:8px 18px;border-bottom:1px solid #1b202c;font-size:12px}
   .hist:last-child{border-bottom:0}
 
   /* ---------- table ---------- */
   .table-wrap{overflow-x:auto}
   table{width:100%;border-collapse:collapse;font-size:12.5px}
-  th{text-align:left;font-weight:500;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);
-     padding:8px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
-  td{padding:9px 16px;border-bottom:1px solid #1b202c;vertical-align:middle}
+  th{text-align:left;font-weight:550;font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;color:var(--faint);
+     padding:9px 16px;border-bottom:1px solid var(--line);white-space:nowrap}
+  td{padding:10px 16px;border-bottom:1px solid #1b202c;vertical-align:middle}
   tr:last-child td{border-bottom:0}
-  tbody tr:hover{background:#171d27}
-  td.name{font-weight:500}
-  .chip{display:inline-flex;align-items:center;gap:6px;font-size:11px;color:var(--muted);white-space:nowrap}
-  .chip i{width:6px;height:6px;border-radius:50%;background:var(--faint)}
-  .chip.run{color:#f8d48a} .chip.run i{background:var(--run)}
-  .chip.ok{color:#9ae6b4} .chip.ok i{background:var(--ok)}
-  .chip.err{color:#fcb3b3} .chip.err i{background:var(--err)}
-  .chip.warn{color:#f8d48a} .chip.warn i{background:var(--run)}
-  .sw{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:4px;background:#1c2330;color:#a7b1c5;margin-right:3px}
+  tbody tr:hover{background:#171d29}
+  td.name{font-weight:600}
+  .chip{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;color:var(--muted);white-space:nowrap}
+  .chip i{width:7px;height:7px;border-radius:50%;background:var(--faint)}
+  .chip.run{color:#fcd34d} .chip.run i{background:var(--run);box-shadow:0 0 8px rgba(251,191,36,.6)}
+  .chip.ok{color:#6ee7b7} .chip.ok i{background:var(--ok)}
+  .chip.err{color:#fca5a5} .chip.err i{background:var(--err)}
+  .chip.warn{color:#fcd34d} .chip.warn i{background:var(--warn)}
+  .sw{display:inline-block;font-size:10.5px;padding:1px 6px;border-radius:4px;background:#1c2330;color:#b2bdd2;margin-right:3px}
   .aporte{width:90px;height:5px;border-radius:3px;background:#222a38;display:inline-block;vertical-align:middle;margin-right:6px;overflow:hidden}
   .aporte i{display:block;height:100%;background:var(--accent)}
+
+  /* ---------- mapa de sala ---------- */
+  .map-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+  .map-tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  .map-edit-panel{background:var(--panel2);border:1px solid var(--line2);border-radius:var(--r);padding:14px 16px;margin-bottom:16px}
+  .map-edit-row{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
+  .map-edit-row .field{margin-bottom:0;min-width:130px}
+  .dim-ctrl{display:inline-flex;align-items:center;gap:4px}
+  .dim-ctrl input{width:54px;text-align:center;padding:6px 4px}
+  .palette{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px;padding-top:12px;border-top:1px solid var(--line);align-items:center}
+  .tool-btn{display:inline-flex;align-items:center;gap:6px;padding:6px 11px;border-radius:7px;
+            border:1px solid var(--line2);background:#131823;color:var(--muted);font-size:12px;transition:all .12s}
+  .tool-btn:hover{color:#fff;border-color:#3d4a66}
+  .tool-btn.active{background:rgba(79,140,255,.18);border-color:var(--accent);color:#fff;font-weight:600}
+  .tool-dot{width:8px;height:8px;border-radius:2px;display:inline-block}
+
+  .room-stage{background:radial-gradient(circle at 50% 0%,rgba(79,140,255,.06),transparent 60%),var(--panel2);
+              border:1px solid var(--line);border-radius:var(--r);padding:18px;overflow-x:auto}
+  .room-front{max-width:460px;margin:0 auto 18px;text-align:center;padding:6px 16px;border-radius:99px;
+              background:#151b29;border:1px solid var(--line2);color:#9fb0d0;font-size:11.5px;
+              letter-spacing:.08em;text-transform:uppercase;font-weight:600}
+  .room-grid{display:grid;gap:10px;min-width:fit-content;margin:0 auto}
+
+  .seat{position:relative;min-height:84px;min-width:112px;border-radius:9px;padding:9px 10px;
+        display:flex;flex-direction:column;justify-content:space-between;text-align:left;
+        transition:transform .12s,border-color .15s,background .15s,box-shadow .15s;user-select:none}
+  .seat.empty-slot{border:1px dashed transparent;background:transparent;cursor:default;min-height:76px}
+  .editing .seat.empty-slot{border-color:#222b3d;background:rgba(255,255,255,.015);cursor:pointer}
+  .editing .seat.empty-slot:hover{border-color:var(--accent);background:rgba(79,140,255,.08)}
+
+  .seat.pc{background:#141a26;border:1px solid #253046;cursor:pointer}
+  .seat.pc:hover{transform:translateY(-1px);border-color:#44587e;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+  .seat.pc::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:#3a4459}
+
+  .seat.st-listo{border-color:#1f4d3d;background:linear-gradient(180deg,#13221f,#121822)}
+  .seat.st-listo::before{background:var(--ok)}
+
+  .seat.st-renderizando{border-color:#6b5219;background:linear-gradient(180deg,#241e11,#141822);
+                        box-shadow:0 0 0 1px rgba(251,191,36,.15)}
+  .seat.st-renderizando::before{background:var(--run);animation:pulseBar 1.6s infinite}
+
+  .seat.st-pausado{border-color:#4a3f22;background:#191817}
+  .seat.st-pausado::before{background:var(--warn)}
+
+  .seat.st-sin_version{border-color:#5f272d;background:linear-gradient(180deg,#251418,#141822)}
+  .seat.st-sin_version::before{background:var(--err)}
+
+  .seat.st-desconectado{opacity:.68;background:#10141d;border-color:#1f2634}
+  .seat.st-desconectado::before{background:#3c4557}
+
+  .seat.docente{background:linear-gradient(180deg,#16233d,#111725);border:1px solid #2e4b85;cursor:pointer}
+  .seat.docente::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:0 3px 3px 0;background:var(--accent)}
+
+  .seat.obstaculo{background:#13161f;border:1px solid #222938;color:var(--faint);align-items:center;justify-content:center;text-align:center}
+  .editing .seat.pc,.editing .seat.docente,.editing .seat.obstaculo{cursor:grab}
+  .seat.drag-over{outline:2px dashed var(--accent);outline-offset:2px;background:rgba(79,140,255,.14) !important}
+
+  .seat-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+  .seat-lbl{font-weight:650;font-size:12.5px;color:#edf1fa;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .seat-led{width:8px;height:8px;border-radius:50%;flex:none;background:#454f63}
+  .st-listo .seat-led{background:var(--ok);box-shadow:0 0 8px rgba(52,211,153,.55)}
+  .st-renderizando .seat-led{background:var(--run);box-shadow:0 0 9px rgba(251,191,36,.75);animation:pulseLed 1.3s infinite}
+  .st-pausado .seat-led{background:var(--warn)}
+  .st-sin_version .seat-led{background:var(--err)}
+
+  .seat-host{font-size:10.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+  .seat-foot{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-top:6px;font-size:10.5px;color:var(--faint)}
+  .seat-pill{font-size:10px;padding:1px 6px;border-radius:4px;font-weight:600;background:#1e2636;color:#b8c4db}
+  .st-renderizando .seat-pill{background:rgba(251,191,36,.18);color:#fde68a}
+  .st-listo .seat-pill{background:rgba(52,211,153,.14);color:#6ee7b7}
+  .st-sin_version .seat-pill{background:rgba(248,113,113,.16);color:#fca5a5}
+  .st-pausado .seat-pill{background:rgba(245,158,11,.16);color:#fcd34d}
+
+  .unassigned{margin-top:14px;padding:12px 14px;border-radius:9px;background:#141a26;border:1px solid #2a364d}
+  .unassigned-head{font-size:11.5px;font-weight:600;color:#b9c7e4;margin-bottom:8px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+  .unassigned-list{display:flex;gap:7px;flex-wrap:wrap}
+  .un-chip{display:inline-flex;align-items:center;gap:6px;padding:4px 10px;border-radius:99px;
+           background:#1c2538;border:1px solid #304160;font-size:11.5px;color:#dce6fa}
+  .un-chip i{width:6px;height:6px;border-radius:50%;background:var(--ok)}
+
+  @keyframes pulseLed{0%,100%{opacity:1;transform:scale(1)}50%{opacity:.45;transform:scale(.85)}}
+  @keyframes pulseBar{0%,100%{opacity:1}50%{opacity:.4}}
 
   /* ---------- galeria ---------- */
   .gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
@@ -167,43 +258,47 @@
   .thumb:hover{border-color:#4a6a9e}
 
   /* ---------- drawer ---------- */
-  .drawer{position:fixed;top:0;right:0;height:100vh;width:380px;max-width:92vw;background:#12161f;border-left:1px solid var(--line2);
-          z-index:40;display:flex;flex-direction:column;box-shadow:-24px 0 48px rgba(0,0,0,.45)}
+  .drawer{position:fixed;top:0;right:0;height:100vh;width:390px;max-width:92vw;background:#11151e;border-left:1px solid var(--line2);
+          z-index:40;display:flex;flex-direction:column;box-shadow:-24px 0 48px rgba(0,0,0,.5)}
   .dr-head{display:flex;align-items:center;justify-content:space-between;padding:14px 16px;border-bottom:1px solid var(--line)}
   .dr-body{padding:16px;overflow:auto}
   .dr-img{width:100%;border-radius:8px;border:1px solid var(--line2);background:#0a0d13;display:block}
   .dr-rows{margin-top:14px;font-size:12.5px}
-  .dr-rows div{display:flex;justify-content:space-between;gap:12px;padding:5px 0;border-bottom:1px solid #1a1f2b}
+  .dr-rows div{display:flex;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid #1a1f2b}
   .dr-rows span:first-child{color:var(--faint)}
   .dr-err{margin-top:14px;background:#241419;border:1px solid #4a2029;border-radius:8px;padding:10px;
           font-family:Consolas,monospace;font-size:11px;color:#ffb4b4;white-space:pre-wrap;max-height:180px;overflow:auto}
 
   /* ---------- modal ---------- */
-  .modal{position:fixed;inset:0;background:rgba(4,6,10,.72);z-index:50;display:flex;align-items:center;justify-content:center;padding:20px}
-  .modal-box{background:#12161f;border:1px solid var(--line2);border-radius:10px;width:min(680px,96vw);max-height:82vh;display:flex;flex-direction:column}
-  .mb-head{display:flex;align-items:center;gap:10px;padding:12px 14px;border-bottom:1px solid var(--line)}
+  .modal{position:fixed;inset:0;background:rgba(4,6,10,.74);backdrop-filter:blur(2px);z-index:50;
+         display:flex;align-items:center;justify-content:center;padding:20px}
+  .modal-box{background:#121620;border:1px solid var(--line2);border-radius:11px;width:min(680px,96vw);
+             max-height:84vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,.55)}
+  .modal-sm{width:min(430px,96vw)}
+  .mb-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
   .mb-path{flex:1;font-size:11.5px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mb-list{overflow:auto;padding:6px 0}
-  .mb-item{display:flex;width:100%;align-items:center;gap:9px;padding:8px 14px;font-size:12.5px;text-align:left}
+  .mb-item{display:flex;width:100%;align-items:center;gap:9px;padding:8px 16px;font-size:12.5px;text-align:left}
   .mb-item:hover{background:#1a212d}
   .mb-item .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .mb-item .sz{color:var(--faint);font-size:11px}
   .mb-dir{color:#9db8e8}
-  .mb-foot{padding:10px 14px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
+  .mb-body{padding:16px;overflow:auto}
+  .mb-foot{padding:11px 16px;border-top:1px solid var(--line);display:flex;justify-content:space-between;gap:8px;align-items:center}
 
   .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,14px);opacity:0;pointer-events:none;
-         background:#1a2130;border:1px solid var(--line2);border-radius:8px;padding:9px 15px;font-size:12.5px;
+         background:#1a2130;border:1px solid var(--line2);border-radius:8px;padding:9px 16px;font-size:12.5px;
          box-shadow:0 12px 30px rgba(0,0,0,.45);transition:opacity .18s,transform .18s;max-width:min(560px,92vw);z-index:60}
   .toast.show{opacity:1;transform:translate(-50%,0)}
   .toast.err{border-color:#5b2b32;color:#ffc9c9}
-  .toast.ok{border-color:#2c5b40;color:#c6f6d5}
+  .toast.ok{border-color:#26684f;color:#c6f6d5}
 
   @media (max-width:1000px){
     .app{grid-template-columns:1fr}
     .side{position:static;height:auto;flex-direction:row;align-items:center;gap:12px;padding:10px 14px;overflow-x:auto}
     nav{flex-direction:row;gap:4px}
     .nav{padding:7px 10px;white-space:nowrap}
-    .side-foot{margin:0;flex-direction:row;align-items:center}
+    .side-foot{margin:0;flex-direction:row;align-items:center;border-top:0;padding:0}
     .brand{min-width:auto}
     .bsub,.addr{display:none}
     .main{padding:16px}
@@ -219,10 +314,11 @@
   <aside class="side">
     <div class="brand">
       <div class="mark">RF</div>
-      <div><div class="bname">RenderFarm</div><div class="bsub">Blender · Maya</div></div>
+      <div><div class="bname">RenderFarm</div><div class="bsub">Blender · Maya · Sala</div></div>
     </div>
     <nav>
       <button class="nav active" data-v="monitor"><span>Monitor</span></button>
+      <button class="nav" data-v="mapa"><span>Mapa de Sala</span><i class="badge" id="b_mapa">0</i></button>
       <button class="nav" data-v="cola"><span>Cola</span><i class="badge" id="b_cola">0</i></button>
       <button class="nav" data-v="equipos"><span>Equipos</span><i class="badge" id="b_eq">0</i></button>
       <button class="nav" data-v="galeria"><span>Galería</span></button>
@@ -231,7 +327,7 @@
       <div class="addr mono" id="dir">—</div>
       <div class="side-actions">
         <button class="btn btn-sm" onclick="copiarDir()">Copiar IP</button>
-        <button class="btn btn-sm" id="btn_avisos" onclick="pedirAvisos()">Activar avisos</button>
+        <button class="btn btn-sm" id="btn_avisos" onclick="pedirAvisos()">Avisos</button>
         <button class="btn btn-sm" id="btn_sonido" onclick="toggleSonido()">Sonido: off</button>
       </div>
     </div>
@@ -293,6 +389,98 @@
       </div>
     </section>
 
+    <!-- MAPA DE SALA -->
+    <section id="v-mapa" hidden>
+      <div class="stats">
+        <div class="stat"><span class="k">PCs en mapa</span><span class="v num" id="mp_total">0</span></div>
+        <div class="stat"><span class="k">Conectados</span><span class="v num" id="mp_on" style="color:var(--ok)">0</span></div>
+        <div class="stat"><span class="k">Renderizando</span><span class="v num" id="mp_run" style="color:var(--run)">0</span></div>
+        <div class="stat"><span class="k">Desconectados</span><span class="v num" id="mp_off" style="color:var(--muted)">0</span></div>
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div>
+            <h2 id="mp_nombre_lbl">Sala de Clases</h2>
+          </div>
+          <div class="map-tools">
+            <button class="btn btn-primary btn-sm" id="btn_mp_edit" onclick="entrarEdicionMapa()">Editar distribución</button>
+            <button class="btn btn-ok btn-sm" id="btn_mp_save" onclick="guardarMapa()" hidden>Guardar mapa</button>
+            <button class="btn btn-sm" id="btn_mp_cancel" onclick="cancelarEdicionMapa()" hidden>Cancelar</button>
+            <button class="btn btn-sm" onclick="exportarMapaJSON()">Respaldar JSON</button>
+            <button class="btn btn-sm" onclick="$('imp_mapa').click()">Importar JSON</button>
+            <input type="file" id="imp_mapa" accept=".json,application/json" hidden onchange="importarMapaJSON(this)">
+          </div>
+        </div>
+        <div class="card-body">
+          <!-- Controles solo visibles en modo edicion -->
+          <div class="map-edit-panel" id="mp_editor" hidden>
+            <div class="map-edit-row">
+              <div class="field" style="flex:1;min-width:180px">
+                <label for="mp_nombre">Nombre de la sala</label>
+                <input id="mp_nombre" oninput="actualizarMetaMapa()">
+              </div>
+              <div class="field" style="flex:1;min-width:180px">
+                <label for="mp_frente">Etiqueta del frente (pizarra / acceso)</label>
+                <input id="mp_frente" oninput="actualizarMetaMapa()">
+              </div>
+              <div class="field">
+                <label>Filas</label>
+                <div class="dim-ctrl">
+                  <button class="icon" onclick="ajustarDim('filas',-1)">−</button>
+                  <input id="mp_filas" type="number" min="1" max="20" onchange="cambiarDimDirecto()">
+                  <button class="icon" onclick="ajustarDim('filas',1)">+</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Columnas</label>
+                <div class="dim-ctrl">
+                  <button class="icon" onclick="ajustarDim('columnas',-1)">−</button>
+                  <input id="mp_cols" type="number" min="1" max="20" onchange="cambiarDimDirecto()">
+                  <button class="icon" onclick="ajustarDim('columnas',1)">+</button>
+                </div>
+              </div>
+            </div>
+            <div class="palette">
+              <span class="small muted">Herramienta (clic en celda):</span>
+              <button class="tool-btn active" data-tool="pc" onclick="setTool('pc')"><i class="tool-dot" style="background:var(--ok)"></i>PC Alumno</button>
+              <button class="tool-btn" data-tool="docente" onclick="setTool('docente')"><i class="tool-dot" style="background:var(--accent)"></i>PC Docente</button>
+              <button class="tool-btn" data-tool="obstaculo" onclick="setTool('obstaculo')"><i class="tool-dot" style="background:#64748b"></i>Referencia / Mesa</button>
+              <button class="tool-btn" data-tool="borrar" onclick="setTool('borrar')"><i class="tool-dot" style="background:var(--err)"></i>Vacío (Pasillo)</button>
+              <span style="flex:1"></span>
+              <button class="btn btn-sm" onclick="autoUbicarConectados()">Auto-ubicar conectados</button>
+              <button class="btn btn-sm btn-danger" onclick="limpiarMapaEdicion()">Limpiar todo</button>
+            </div>
+            <div class="hint" style="margin-top:8px">Consejo: puedes arrastrar y soltar cualquier puesto sobre otra celda para moverlo o intercambiarlo. Deja celdas vacías para dibujar pasillos o islas.</div>
+          </div>
+
+          <!-- Escenario de la sala -->
+          <div class="room-stage" id="room_stage">
+            <div class="room-front" id="room_front">Pizarra / Proyector</div>
+            <div class="room-grid" id="room_grid"></div>
+          </div>
+
+          <div class="legend" style="margin-top:12px">
+            <span><i class="dot ok"></i>Listo</span>
+            <span><i class="dot run"></i>Renderizando</span>
+            <span><i class="dot" style="background:var(--warn)"></i>Pausado</span>
+            <span><i class="dot err"></i>Falta versión</span>
+            <span><i class="dot" style="background:#3c4557"></i>Desconectado</span>
+            <span><i class="dot" style="background:var(--accent)"></i>PC Docente</span>
+          </div>
+
+          <!-- Equipos conectados no ubicados aun -->
+          <div class="unassigned" id="mp_unassigned" hidden>
+            <div class="unassigned-head">
+              <span>Equipos conectados sin ubicar en el mapa</span>
+              <span class="small muted">Entra a "Editar distribución" para asignarlos a un puesto</span>
+            </div>
+            <div class="unassigned-list" id="mp_unassigned_list"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <!-- COLA -->
     <section id="v-cola" hidden>
       <div class="card">
@@ -320,11 +508,7 @@
             </div>
             <div class="field">
               <label for="f_motor">Motor</label>
-              <select id="f_motor">
-                <option value="auto">Según la escena</option>
-                <option value="cycles">Cycles</option>
-                <option value="eevee">EEVEE</option>
-              </select>
+              <select id="f_motor"></select>
             </div>
             <div class="field">
               <label for="f_formato">Formato</label>
@@ -407,6 +591,63 @@
   </div>
 </aside>
 
+<!-- modal editar celda del mapa -->
+<div class="modal" id="modal_celda" hidden>
+  <div class="modal-box modal-sm">
+    <div class="mb-head">
+      <strong id="mc_titulo">Configurar puesto</strong>
+      <button class="icon" onclick="cerrarModalCelda()">✕</button>
+    </div>
+    <div class="mb-body">
+      <div class="field">
+        <label for="mc_tipo">Tipo de celda</label>
+        <select id="mc_tipo" onchange="toggleCamposCelda()">
+          <option value="pc">PC Alumno (Agente)</option>
+          <option value="docente">PC Docente (Maestro)</option>
+          <option value="obstaculo">Referencia (Puerta / Mesa / Columna)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="mc_etiqueta">Etiqueta visible en el mapa</label>
+        <input id="mc_etiqueta" placeholder="Ej: PC-01, Fila 1A, Puerta">
+      </div>
+      <div class="field" id="mc_host_wrap">
+        <label for="mc_hostname">Nombre del PC en red (Hostname)</label>
+        <input id="mc_hostname" list="dl_hosts" placeholder="Ej: LAB3D-01" autocomplete="off">
+        <datalist id="dl_hosts"></datalist>
+        <div class="hint">Debe coincidir con el nombre del equipo en Windows. Puedes elegir uno conectado o escribirlo manualmente.</div>
+      </div>
+    </div>
+    <div class="mb-foot">
+      <button class="btn btn-danger btn-sm" onclick="eliminarCeldaModal()">Vaciar celda</button>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-sm" onclick="cerrarModalCelda()">Cancelar</button>
+        <button class="btn btn-primary btn-sm" onclick="aplicarCeldaModal()">Aplicar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- modal inspeccionar PC en modo monitoreo -->
+<div class="modal" id="modal_nodo" hidden>
+  <div class="modal-box modal-sm">
+    <div class="mb-head">
+      <strong id="mn_titulo">Equipo</strong>
+      <button class="icon" onclick="$('modal_nodo').hidden=true">✕</button>
+    </div>
+    <div class="mb-body">
+      <div class="dr-rows" id="mn_rows" style="margin-top:0"></div>
+    </div>
+    <div class="mb-foot">
+      <span class="small muted" id="mn_estado_txt"></span>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-sm" id="mn_pausa_btn" onclick="togglePausaDesdeModal()">Pausar</button>
+        <button class="btn btn-primary btn-sm" onclick="$('modal_nodo').hidden=true">Cerrar</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <!-- explorador de archivos -->
 <div class="modal" id="modal" hidden>
   <div class="modal-box">
@@ -426,8 +667,13 @@
 <div class="toast" id="toast" role="status"></div>
 
 <script>
-var S = { vista:'monitor', datos:null, stripKey:'', celdas:[], galJob:'', galKey:'',
-          eqKey:'', colaKey:'', histKey:'', drJob:'', drFrame:0, sonido:false, notificados:{} };
+var S = {
+  vista:'monitor', datos:null, stripKey:'', celdas:[], galJob:'', galKey:'',
+  eqKey:'', colaKey:'', histKey:'', drJob:'', drFrame:0, sonido:false, notificados:{},
+  mapa: {nombre:'Sala de Clases', filas:5, columnas:6, frente:'Pizarra / Proyector', celdas:{}},
+  mapaEdit: null, editandoMapa: false, toolMapa: 'pc', celdaEditKey: '',
+  dragSrcKey: '', modalNodoHost: '', modalNodoPausado: false
+};
 var $ = function(id){ return document.getElementById(id); };
 
 function esc(s){
@@ -472,9 +718,14 @@ document.querySelectorAll('.nav').forEach(function(b){
 function irVista(v){
   S.vista = v;
   document.querySelectorAll('.nav').forEach(function(b){ b.classList.toggle('active', b.dataset.v === v); });
-  ['monitor','cola','equipos','galeria'].forEach(function(x){ $('v-'+x).hidden = (x !== v); });
-  var t = {monitor:['Monitor','Estado en vivo de la granja'], cola:['Cola de trabajos','Escenas esperando turno'],
-           equipos:['Equipos','Nodos de la sala'], galeria:['Galería','Frames renderizados']}[v];
+  ['monitor','mapa','cola','equipos','galeria'].forEach(function(x){ $('v-'+x).hidden = (x !== v); });
+  var t = {
+    monitor:['Monitor','Estado en vivo de la granja'],
+    mapa:['Mapa de Sala','Distribución visual y estado de los computadores'],
+    cola:['Cola de trabajos','Escenas esperando turno'],
+    equipos:['Equipos','Lista detallada de nodos de la sala'],
+    galeria:['Galería','Frames renderizados']
+  }[v];
   $('titulo').textContent = t[0]; $('subtitulo').textContent = t[1];
   if(S.datos) pintar(S.datos);
 }
@@ -493,8 +744,10 @@ function pintar(d){
   $('b_eq').textContent = d.nodos.length;
   $('btn_pausa').textContent = d.pausado ? 'Reanudar reparto' : 'Pausar reparto';
   $('btn_pausa').className = 'btn' + (d.pausado ? ' btn-warn' : '');
+  actualizarBadgeMapa(d);
   pintarMonitor(d);
   pintarLog(d);
+  if(S.vista === 'mapa') pintarMapa(d);
   if(S.vista === 'cola') pintarCola(d);
   if(S.vista === 'equipos') pintarEquipos(d);
   if(S.vista === 'galeria') pintarGaleria(d);
@@ -502,6 +755,421 @@ function pintar(d){
   llenarVersiones(d);
 }
 
+function mapaNodosPorHost(d){
+  var m = {};
+  (d && d.nodos || []).forEach(function(n){ m[n.hostname.toUpperCase()] = n; });
+  return m;
+}
+
+function actualizarBadgeMapa(d){
+  var m = S.editandoMapa ? S.mapaEdit : S.mapa;
+  var nodosMap = mapaNodosPorHost(d);
+  var total = 0, on = 0;
+  Object.keys(m.celdas || {}).forEach(function(k){
+    var c = m.celdas[k];
+    if(c.tipo === 'pc'){
+      total++;
+      var n = c.hostname ? nodosMap[c.hostname.toUpperCase()] : null;
+      if(n && n.estado !== 'desconectado') on++;
+    }
+  });
+  $('b_mapa').textContent = total ? (on + '/' + total) : '0';
+}
+
+/* ---------------- mapa de sala ---------------- */
+async function cargarMapa(){
+  try{
+    var r = await fetch('/mapa_sala', {cache:'no-store'});
+    S.mapa = await r.json();
+    if(S.datos){
+      actualizarBadgeMapa(S.datos);
+      if(S.vista === 'mapa' && !S.editandoMapa) pintarMapa(S.datos);
+    }
+  }catch(e){}
+}
+
+function entrarEdicionMapa(){
+  S.mapaEdit = JSON.parse(JSON.stringify(S.mapa));
+  S.editandoMapa = true;
+  $('mp_editor').hidden = false;
+  $('btn_mp_edit').hidden = true;
+  $('btn_mp_save').hidden = false;
+  $('btn_mp_cancel').hidden = false;
+  $('room_stage').classList.add('editing');
+  $('mp_nombre').value = S.mapaEdit.nombre || 'Sala de Clases';
+  $('mp_frente').value = S.mapaEdit.frente || 'Pizarra / Proyector';
+  $('mp_filas').value = S.mapaEdit.filas || 5;
+  $('mp_cols').value = S.mapaEdit.columnas || 6;
+  setTool('pc');
+  pintarMapa(S.datos);
+}
+
+function cancelarEdicionMapa(){
+  S.editandoMapa = false;
+  S.mapaEdit = null;
+  $('mp_editor').hidden = true;
+  $('btn_mp_edit').hidden = false;
+  $('btn_mp_save').hidden = true;
+  $('btn_mp_cancel').hidden = true;
+  $('room_stage').classList.remove('editing');
+  pintarMapa(S.datos);
+}
+
+async function guardarMapa(){
+  if(!S.mapaEdit) return;
+  try{
+    var r = await fetch('/mapa_sala', {
+      method:'POST',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(S.mapaEdit)
+    });
+    var d = await r.json();
+    if(!d.ok){ aviso('Error al guardar: ' + (d.error || ''), 'err'); return; }
+    S.mapa = d.mapa;
+    cancelarEdicionMapa();
+    aviso('Mapa guardado en mapa_sala.json', 'ok');
+    refrescar();
+  }catch(e){
+    aviso('No se pudo guardar el mapa', 'err');
+  }
+}
+
+function actualizarMetaMapa(){
+  if(!S.mapaEdit) return;
+  S.mapaEdit.nombre = $('mp_nombre').value;
+  S.mapaEdit.frente = $('mp_frente').value;
+  $('mp_nombre_lbl').textContent = S.mapaEdit.nombre || 'Sala de Clases';
+  $('room_front').textContent = S.mapaEdit.frente || 'Pizarra / Proyector';
+}
+
+function ajustarDim(campo, delta){
+  if(!S.mapaEdit) return;
+  var val = Math.max(1, Math.min(20, (parseInt(S.mapaEdit[campo],10) || 5) + delta));
+  S.mapaEdit[campo] = val;
+  $('mp_filas').value = S.mapaEdit.filas;
+  $('mp_cols').value = S.mapaEdit.columnas;
+  pintarMapa(S.datos);
+}
+
+function cambiarDimDirecto(){
+  if(!S.mapaEdit) return;
+  S.mapaEdit.filas = Math.max(1, Math.min(20, parseInt($('mp_filas').value,10) || 5));
+  S.mapaEdit.columnas = Math.max(1, Math.min(20, parseInt($('mp_cols').value,10) || 6));
+  $('mp_filas').value = S.mapaEdit.filas;
+  $('mp_cols').value = S.mapaEdit.columnas;
+  pintarMapa(S.datos);
+}
+
+function setTool(t){
+  S.toolMapa = t;
+  document.querySelectorAll('.tool-btn').forEach(function(b){
+    b.classList.toggle('active', b.dataset.tool === t);
+  });
+}
+
+function siguienteEtiquetaPC(celdas){
+  var n = 1;
+  Object.keys(celdas).forEach(function(k){ if(celdas[k].tipo === 'pc') n++; });
+  return 'PC-' + String(n).padStart(2,'0');
+}
+
+function autoUbicarConectados(){
+  if(!S.mapaEdit || !S.datos) return;
+  var usados = {};
+  Object.keys(S.mapaEdit.celdas).forEach(function(k){
+    var c = S.mapaEdit.celdas[k];
+    if(c.tipo === 'pc' && c.hostname) usados[c.hostname.toUpperCase()] = true;
+  });
+  var faltantes = (S.datos.nodos || []).filter(function(n){ return !usados[n.hostname.toUpperCase()]; });
+  if(!faltantes.length){ aviso('Todos los equipos conectados ya están en el mapa'); return; }
+  var colocados = 0;
+  for(var r=0; r<S.mapaEdit.filas && faltantes.length; r++){
+    for(var c=0; c<S.mapaEdit.columnas && faltantes.length; c++){
+      var k = r + ',' + c;
+      if(!S.mapaEdit.celdas[k]){
+        var n = faltantes.shift();
+        S.mapaEdit.celdas[k] = {
+          tipo:'pc',
+          hostname: n.hostname.toUpperCase(),
+          etiqueta: siguienteEtiquetaPC(S.mapaEdit.celdas)
+        };
+        colocados++;
+      }
+    }
+  }
+  pintarMapa(S.datos);
+  aviso('Se ubicaron ' + colocados + ' equipo(s) conectado(s)', 'ok');
+}
+
+function limpiarMapaEdicion(){
+  if(!S.mapaEdit) return;
+  if(!confirm('¿Vaciar todas las celdas del mapa actual?')) return;
+  S.mapaEdit.celdas = {};
+  pintarMapa(S.datos);
+}
+
+function pintarMapa(d){
+  var m = S.editandoMapa ? S.mapaEdit : S.mapa;
+  var nodosMap = mapaNodosPorHost(d);
+  $('mp_nombre_lbl').textContent = m.nombre || 'Sala de Clases';
+  $('room_front').textContent = m.frente || 'Pizarra / Proyector';
+
+  var grid = $('room_grid');
+  grid.style.gridTemplateColumns = 'repeat(' + (m.columnas || 6) + ', minmax(116px, 1fr))';
+
+  var totalPC = 0, onPC = 0, runPC = 0, offPC = 0;
+  var asignados = {};
+  var html = '';
+
+  for(var r=0; r<(m.filas || 5); r++){
+    for(var c=0; c<(m.columnas || 6); c++){
+      var k = r + ',' + c;
+      var cel = (m.celdas || {})[k];
+      var dragAttr = S.editandoMapa
+        ? ' draggable="' + (cel ? 'true' : 'false') + '" ondragstart="dragStartCelda(event,\'' + k + '\')" ondragover="dragOverCelda(event)" ondragleave="dragLeaveCelda(event)" ondrop="dropCelda(event,\'' + k + '\')"'
+        : '';
+
+      if(!cel){
+        html += '<div class="seat empty-slot" data-k="' + k + '" onclick="clickCelda(\'' + k + '\')"' + dragAttr + '>' +
+          (S.editandoMapa ? '<span class="small" style="color:#364157;margin:auto">+</span>' : '') + '</div>';
+        continue;
+      }
+
+      if(cel.tipo === 'docente'){
+        var mHost = (d && d.mi_hostname) ? d.mi_hostname : 'MAESTRO';
+        var mIp = (d && d.mi_ip) ? d.mi_ip : '';
+        html += '<div class="seat docente" data-k="' + k + '" onclick="clickCelda(\'' + k + '\')"' + dragAttr + '>' +
+          '<div class="seat-top"><span class="seat-lbl">' + esc(cel.etiqueta || 'PC Docente') + '</span>' +
+          '<span class="seat-led" style="background:var(--accent);box-shadow:0 0 8px rgba(79,140,255,.7)"></span></div>' +
+          '<div class="seat-host mono">' + esc(mHost) + '</div>' +
+          '<div class="seat-foot"><span class="mono">' + esc(mIp) + '</span><span class="seat-pill" style="background:rgba(79,140,255,.2);color:#b9d4ff">MAESTRO</span></div></div>';
+        continue;
+      }
+
+      if(cel.tipo === 'obstaculo'){
+        html += '<div class="seat obstaculo" data-k="' + k + '" onclick="clickCelda(\'' + k + '\')"' + dragAttr + '>' +
+          '<span class="small">' + esc(cel.etiqueta || 'Referencia') + '</span></div>';
+        continue;
+      }
+
+      // tipo === 'pc'
+      totalPC++;
+      var host = (cel.hostname || '').toUpperCase();
+      if(host) asignados[host] = true;
+      var n = host ? nodosMap[host] : null;
+      var st = n ? n.estado : 'desconectado';
+      if(st === 'desconectado') offPC++;
+      else { onPC++; if(st === 'renderizando') runPC++; }
+
+      var pill = st === 'renderizando' ? ('Frame ' + (n.frame_actual !== null && n.frame_actual !== undefined ? n.frame_actual : '…'))
+               : st === 'listo' ? 'Listo'
+               : st === 'pausado' ? 'Pausado'
+               : st === 'sin_version' ? 'Sin versión'
+               : 'Offline';
+      var pieIzq = n ? (n.frames ? (n.frames + ' fr') : (n.cpu + ' hilos')) : '—';
+
+      html += '<div class="seat pc st-' + st + '" data-k="' + k + '" onclick="clickCelda(\'' + k + '\')"' + dragAttr +
+        ' title="' + esc((cel.etiqueta || host || 'PC') + (n ? (' · ' + n.ip + ' · ' + n.gpu) : ' · Desconectado')) + '">' +
+        '<div class="seat-top"><span class="seat-lbl">' + esc(cel.etiqueta || host || 'Sin nombre') + '</span><span class="seat-led"></span></div>' +
+        '<div class="seat-host mono">' + esc(host || 'Sin asignar') + '</div>' +
+        '<div class="seat-foot"><span>' + esc(pieIzq) + '</span><span class="seat-pill">' + esc(pill) + '</span></div></div>';
+    }
+  }
+
+  grid.innerHTML = html;
+  $('mp_total').textContent = totalPC;
+  $('mp_on').textContent = onPC;
+  $('mp_run').textContent = runPC;
+  $('mp_off').textContent = offPC;
+
+  // Equipos conectados no ubicados
+  var sinUbicar = (d && d.nodos || []).filter(function(n){
+    return n.estado !== 'desconectado' && !asignados[n.hostname.toUpperCase()];
+  });
+  $('mp_unassigned').hidden = sinUbicar.length === 0;
+  if(sinUbicar.length){
+    $('mp_unassigned_list').innerHTML = sinUbicar.map(function(n){
+      return '<span class="un-chip"><i></i><span class="mono">' + esc(n.hostname) + '</span><span class="muted small">' + esc(n.ip) + '</span></span>';
+    }).join('');
+  }
+}
+
+function clickCelda(k){
+  if(S.editandoMapa){
+    var cel = S.mapaEdit.celdas[k];
+    if(S.toolMapa === 'borrar'){
+      delete S.mapaEdit.celdas[k];
+      pintarMapa(S.datos);
+      return;
+    }
+    if(!cel){
+      if(S.toolMapa === 'docente'){
+        S.mapaEdit.celdas[k] = {tipo:'docente', etiqueta:'PC Docente'};
+        pintarMapa(S.datos);
+        return;
+      }
+      if(S.toolMapa === 'obstaculo'){
+        S.mapaEdit.celdas[k] = {tipo:'obstaculo', etiqueta:'Mesa / Puerta'};
+        abrirModalCelda(k);
+        return;
+      }
+      // pc nuevo
+      S.mapaEdit.celdas[k] = {tipo:'pc', etiqueta:siguienteEtiquetaPC(S.mapaEdit.celdas), hostname:''};
+      abrirModalCelda(k);
+      return;
+    }
+    abrirModalCelda(k);
+    return;
+  }
+
+  // Modo monitoreo: abrir inspector de nodo si es PC
+  var celMon = (S.mapa.celdas || {})[k];
+  if(!celMon || celMon.tipo !== 'pc') return;
+  abrirModalNodo(celMon);
+}
+
+function abrirModalCelda(k){
+  S.celdaEditKey = k;
+  var cel = S.mapaEdit.celdas[k] || {tipo:'pc', etiqueta:'', hostname:''};
+  $('mc_titulo').textContent = 'Puesto [' + k.replace(',', ', ') + ']';
+  $('mc_tipo').value = cel.tipo || 'pc';
+  $('mc_etiqueta').value = cel.etiqueta || '';
+  $('mc_hostname').value = cel.hostname || '';
+  // poblar sugerencias de hostnames conectados
+  var dl = $('dl_hosts');
+  dl.innerHTML = (S.datos && S.datos.nodos || []).map(function(n){
+    return '<option value="' + esc(n.hostname.toUpperCase()) + '">' + esc(n.ip + ' · ' + n.gpu) + '</option>';
+  }).join('');
+  toggleCamposCelda();
+  $('modal_celda').hidden = false;
+  setTimeout(function(){ $('mc_hostname').focus(); }, 40);
+}
+
+function toggleCamposCelda(){
+  $('mc_host_wrap').hidden = ($('mc_tipo').value !== 'pc');
+}
+function cerrarModalCelda(){ $('modal_celda').hidden = true; }
+function eliminarCeldaModal(){
+  if(S.mapaEdit && S.celdaEditKey) delete S.mapaEdit.celdas[S.celdaEditKey];
+  cerrarModalCelda();
+  pintarMapa(S.datos);
+}
+function aplicarCeldaModal(){
+  if(!S.mapaEdit || !S.celdaEditKey) return;
+  var tipo = $('mc_tipo').value;
+  var obj = {tipo:tipo, etiqueta:$('mc_etiqueta').value.trim()};
+  if(tipo === 'pc'){
+    obj.hostname = $('mc_hostname').value.trim().toUpperCase();
+    if(!obj.etiqueta) obj.etiqueta = obj.hostname || 'PC';
+  }
+  S.mapaEdit.celdas[S.celdaEditKey] = obj;
+  cerrarModalCelda();
+  pintarMapa(S.datos);
+}
+
+/* Drag & drop de celdas en modo edicion */
+function dragStartCelda(ev, k){
+  S.dragSrcKey = k;
+  ev.dataTransfer.effectAllowed = 'move';
+  ev.dataTransfer.setData('text/plain', k);
+}
+function dragOverCelda(ev){
+  if(!S.editandoMapa) return;
+  ev.preventDefault();
+  ev.currentTarget.classList.add('drag-over');
+}
+function dragLeaveCelda(ev){
+  ev.currentTarget.classList.remove('drag-over');
+}
+function dropCelda(ev, dstKey){
+  ev.preventDefault();
+  ev.currentTarget.classList.remove('drag-over');
+  if(!S.editandoMapa || !S.dragSrcKey || S.dragSrcKey === dstKey) return;
+  var tmp = S.mapaEdit.celdas[dstKey];
+  if(S.mapaEdit.celdas[S.dragSrcKey]) S.mapaEdit.celdas[dstKey] = S.mapaEdit.celdas[S.dragSrcKey];
+  else delete S.mapaEdit.celdas[dstKey];
+  if(tmp) S.mapaEdit.celdas[S.dragSrcKey] = tmp;
+  else delete S.mapaEdit.celdas[S.dragSrcKey];
+  S.dragSrcKey = '';
+  pintarMapa(S.datos);
+}
+
+/* Inspector de nodo al hacer clic en modo monitoreo */
+function abrirModalNodo(cel){
+  var host = (cel.hostname || '').toUpperCase();
+  var nodosMap = mapaNodosPorHost(S.datos);
+  var n = host ? nodosMap[host] : null;
+  S.modalNodoHost = host;
+  S.modalNodoPausado = n ? !!n.pausado : false;
+  $('mn_titulo').textContent = (cel.etiqueta ? cel.etiqueta + ' · ' : '') + (host || 'Sin asignar');
+  if(!n){
+    $('mn_rows').innerHTML =
+      '<div><span>Estado</span><span class="muted">Desconectado</span></div>' +
+      '<div><span>Hostname asignado</span><span class="mono">' + esc(host || '—') + '</span></div>' +
+      '<div><span>Sugerencia</span><span class="small muted">Verifica que INICIAR_AGENTE esté abierto en este PC.</span></div>';
+    $('mn_estado_txt').textContent = 'Sin señal';
+    $('mn_pausa_btn').hidden = true;
+  } else {
+    var vers = (n.blenders||[]).map(function(v){return 'Blender '+v;}).concat((n.mayas||[]).map(function(v){return 'Maya '+v;})).join(', ') || 'Ninguna';
+    $('mn_rows').innerHTML =
+      '<div><span>Estado</span><span>' + esc(n.estado) + (n.frame_actual !== null && n.frame_actual !== undefined ? (' (Frame ' + n.frame_actual + ')') : '') + '</span></div>' +
+      '<div><span>IP</span><span class="mono">' + esc(n.ip || '—') + '</span></div>' +
+      '<div><span>CPU</span><span>' + esc(n.cpu) + ' hilos</span></div>' +
+      '<div><span>GPU</span><span>' + esc(n.gpu) + '</span></div>' +
+      '<div><span>Software</span><span>' + esc(vers) + '</span></div>' +
+      '<div><span>Frames aportados</span><span>' + n.frames + ' (' + n.aporte + '%)</span></div>';
+    $('mn_estado_txt').textContent = n.visto !== null ? ('Última señal hace ' + n.visto + ' s') : '';
+    $('mn_pausa_btn').hidden = false;
+    $('mn_pausa_btn').textContent = n.pausado ? 'Reanudar PC' : 'Pausar PC';
+  }
+  $('modal_nodo').hidden = false;
+}
+function togglePausaDesdeModal(){
+  if(!S.modalNodoHost) return;
+  pausarNodo(S.modalNodoHost, !S.modalNodoPausado);
+  $('modal_nodo').hidden = true;
+}
+
+/* Respaldar / Importar JSON del mapa */
+function exportarMapaJSON(){
+  var data = S.editandoMapa ? S.mapaEdit : S.mapa;
+  var slug = (data.nombre || 'sala').toLowerCase().replace(/[^a-z0-9]+/g,'_').replace(/^_|_$/g,'') || 'sala';
+  var blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
+  var a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = 'mapa_' + slug + '.json';
+  a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); }, 1000);
+  aviso('Respaldo JSON descargado', 'ok');
+}
+
+function importarMapaJSON(input){
+  var file = input.files && input.files[0];
+  input.value = '';
+  if(!file) return;
+  var reader = new FileReader();
+  reader.onload = async function(){
+    try{
+      var obj = JSON.parse(reader.result);
+      var r = await fetch('/mapa_sala', {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify(obj)
+      });
+      var d = await r.json();
+      if(!d.ok){ aviso('Archivo JSON inválido: ' + (d.error || ''), 'err'); return; }
+      S.mapa = d.mapa;
+      if(S.editandoMapa) cancelarEdicionMapa();
+      pintarMapa(S.datos);
+      aviso('Mapa restaurado y guardado desde ' + file.name, 'ok');
+    }catch(e){
+      aviso('No se pudo leer el archivo JSON', 'err');
+    }
+  };
+  reader.readAsText(file);
+}
+
+/* ---------------- monitor ---------------- */
 function pintarMonitor(d){
   var t = d.trabajo || d.ultimo;
   var activo = !!d.trabajo;
@@ -563,7 +1231,6 @@ function pintarStrip(t){
     S.celdas.forEach(function(c){
       c.addEventListener('click', function(){ abrirDrawer(t.id, parseInt(c.dataset.f,10)); });
     });
-    S.framesPrev = null;
   }
   if(!S.celdas.length) return;
   for(var j=0;j<t.frames.length;j++){
@@ -651,9 +1318,21 @@ function quitarCola(id){ post('/cola_eliminar', {id:id}).then(function(t){ aviso
 function cambiarSoftware(){
   llenarVersiones(S.datos);
   var maya = $('f_software').value === 'maya';
-  $('f_motor').disabled = maya;
-  if(maya){ $('f_motor').value = 'auto'; }
-  $('f_aviso').textContent = maya ? 'Maya usa Arnold y la versión instalada del nodo.' : '';
+  var m = $('f_motor');
+  if(maya){
+    m.innerHTML =
+      '<option value="auto">Según la escena</option>' +
+      '<option value="arnold">Arnold</option>' +
+      '<option value="sw">Maya Software</option>' +
+      '<option value="hw2">Maya Hardware 2.0</option>';
+    $('f_aviso').textContent = 'Maya usa la versión instalada en cada PC (sin descarga automática).';
+  } else {
+    m.innerHTML =
+      '<option value="auto">Según la escena</option>' +
+      '<option value="cycles">Cycles</option>' +
+      '<option value="eevee">EEVEE</option>';
+    $('f_aviso').textContent = '';
+  }
 }
 function llenarVersiones(d){
   if(!d) return;
@@ -673,8 +1352,14 @@ function validarRuta(){
   var h = $('f_val');
   if(!v){ h.textContent = ''; h.className = 'hint'; return; }
   fetch('/validar?ruta=' + encodeURIComponent(v)).then(function(r){ return r.json(); }).then(function(d){
-    if(d.existe){ h.textContent = 'Escena encontrada · ' + fmtBytes(d.tamano) + ' · ' + d.tipo.toUpperCase(); h.className = 'hint ok'; }
-    else { h.textContent = 'No existe esa ruta en este PC.'; h.className = 'hint err'; }
+    if(d.existe){
+      h.textContent = 'Escena encontrada · ' + fmtBytes(d.tamano) + ' · ' + d.tipo.toUpperCase();
+      h.className = 'hint ok';
+      if(d.tipo === 'ma' || d.tipo === 'mb'){ $('f_software').value = 'maya'; cambiarSoftware(); }
+      else if(d.tipo === 'blend'){ $('f_software').value = 'blender'; cambiarSoftware(); }
+    } else {
+      h.textContent = 'No existe esa ruta en este PC.'; h.className = 'hint err';
+    }
   }).catch(function(){});
 }
 
@@ -701,14 +1386,14 @@ function encolar(){
 
 /* ---------------- equipos ---------------- */
 function pintarEquipos(d){
-  var key = JSON.stringify(d.nodos.map(function(n){ return [n.hostname,n.estado,n.frames,n.pausado,n.blenders,n.mayas,n.ip]; }));
+  var key = JSON.stringify(d.nodos.map(function(n){ return [n.hostname,n.estado,n.frames,n.frame_actual,n.pausado,n.blenders,n.mayas,n.ip]; }));
   if(key === S.eqKey) return;
   S.eqKey = key;
   $('eq_wrap').hidden = d.nodos.length === 0;
   $('eq_vacio').hidden = d.nodos.length > 0;
   $('eq_hint').textContent = d.nodos.length + (d.nodos.length === 1 ? ' conectado' : ' conectados');
   $('eq_body').innerHTML = d.nodos.map(function(n){
-    var chip = n.estado === 'renderizando' ? '<span class="chip run"><i></i>Renderizando</span>'
+    var chip = n.estado === 'renderizando' ? ('<span class="chip run"><i></i>Frame ' + (n.frame_actual !== null ? n.frame_actual : '…') + '</span>')
       : n.estado === 'sin_version' ? '<span class="chip err"><i></i>Falta versión</span>'
       : n.estado === 'pausado' ? '<span class="chip warn"><i></i>Pausado</span>'
       : n.estado === 'desconectado' ? '<span class="chip"><i></i>Desconectado</span>'
@@ -808,7 +1493,7 @@ function post(url, datos){
 function cancelar(){
   var t = S.datos && S.datos.trabajo;
   if(!t) return;
-  if(!confirm('Cancelar el trabajo "' + t.archivo + '"? Los equipos detendrán el render actual.')) return;
+  if(!confirm('¿Cancelar el trabajo "' + t.archivo + '"? Los equipos detendrán el render actual.')) return;
   post('/cancelar_trabajo', {id:t.id}).then(function(x){ aviso(x,'ok'); refrescar(); });
 }
 function abrirCarpeta(){
@@ -829,7 +1514,7 @@ function togglePausa(){
 function pedirAvisos(){
   if(!('Notification' in window)){ aviso('Este navegador no soporta notificaciones','err'); return; }
   Notification.requestPermission().then(function(p){
-    $('btn_avisos').textContent = p === 'granted' ? 'Avisos: on' : 'Avisos: bloqueados';
+    $('btn_avisos').textContent = p === 'granted' ? 'Avisos: on' : 'Avisos: off';
     if(p === 'granted') aviso('Avisos activados','ok');
   });
 }
@@ -888,7 +1573,7 @@ function explorar(ruta){
     });
     if(!d.dirs.length && !d.archivos.length) html += '<div class="empty">Carpeta vacía.</div>';
     $('mb_lista').innerHTML = html;
-  }).catch(function(e){ aviso('No pude leer la carpeta','err'); });
+  }).catch(function(){ aviso('No pude leer la carpeta','err'); });
 }
 function elegirArchivo(ruta){
   $('f_archivo').value = ruta;
@@ -901,6 +1586,7 @@ $('f_archivo').addEventListener('blur', validarRuta);
 $('f_archivo').addEventListener('keydown', function(e){ if(e.key === 'Enter') encolar(); });
 if(localStorage.getItem('rf_sonido') === '1'){ S.sonido = true; $('btn_sonido').textContent = 'Sonido: on'; }
 cambiarSoftware();
+cargarMapa();
 
 async function refrescar(){
   try{

@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
@@ -123,7 +124,6 @@ def detectar_blenders():
     rutas = []
     for patron in patrones:
         rutas.extend(glob.glob(patron))
-    # tambien busca versiones en subcarpetas del cache
     rutas.extend(glob.glob(os.path.join(CARPETA_CACHE, "blender", "**", "blender.exe"), recursive=True))
     rutas.extend(glob.glob(os.path.join(CARPETA_CACHE, "blender", "**", "blender"), recursive=True))
 
@@ -149,7 +149,7 @@ def detectar_blenders():
 
 
 def detectar_mayas():
-    """{año: ruta Render.exe} segun la carpeta de instalacion."""
+    """{ano: ruta Render.exe} segun la carpeta de instalacion."""
     if ES_WINDOWS:
         patrones = [r"C:\Program Files\Autodesk\Maya*\bin\Render.exe"]
     else:
@@ -218,7 +218,7 @@ def asegurar_blender(version, url_base):
             raise RuntimeError("El maestro no pudo bajar Blender %s: %s" %
                                (version, info.get("detalle")))
         log_info("preparando blender %s en el maestro (%s%% - %s MB)" %
-            (version, info.get("pct", 0), info.get("mb", 0)))
+                 (version, info.get("pct", 0), info.get("mb", 0)))
         time.sleep(6)
 
     paquete = os.path.join(base, nombre)
@@ -260,6 +260,7 @@ def asegurar_blender(version, url_base):
 BLENDERS = {}
 MAYAS = {}
 BLENDER_AUTO = None
+BLENDER_AUTO_VER = ""
 MAYA_AUTO = None
 
 
@@ -294,7 +295,6 @@ def limpiar_cache(conservar=None):
         liberado += tam_carpeta(ruta)
         shutil.rmtree(ruta, ignore_errors=True)
 
-    # tope de tamano: elimina escenas viejas hasta bajar del limite
     limite = CACHE_MAX_GB * 1073741824
     if limite > 0:
         while tam_carpeta(CARPETA_CACHE) > limite:
@@ -560,8 +560,8 @@ def descargar_escena(url_base, job_id, nombre, tamano):
         return destino
     parcial = destino + ".parcial"
     log("descargando escena %s (%.1f MB)" % (nombre, (tamano or 0) / 1048576.0))
-    with urllib.request.urlopen(url_base + "/descargar_archivo", timeout=1800) as r, \
-            open(parcial, "wb") as f:
+    url = url_base + "/descargar_archivo?job_id=" + urllib.parse.quote(str(job_id))
+    with urllib.request.urlopen(url, timeout=1800) as r, open(parcial, "wb") as f:
         shutil.copyfileobj(r, f, 1024 * 1024)
     if tamano and os.path.getsize(parcial) != tamano:
         raise RuntimeError("Descarga incompleta (%d de %d bytes)" %
@@ -577,10 +577,12 @@ class Cancelado(Exception):
 
 
 def vigilar(url_base, job_id, ref, stop):
-    """Si el maestro ya no tiene activo el trabajo, mata el render al instante."""
+    """Si el maestro cancelo el trabajo, mata el render al instante."""
     while not stop.is_set():
         try:
-            with urllib.request.urlopen(url_base + "/job_activo?job_id=" + job_id + "&hostname=" + HOSTNAME, timeout=4) as r:
+            url = (url_base + "/job_activo?job_id=" + urllib.parse.quote(str(job_id))
+                   + "&hostname=" + urllib.parse.quote(HOSTNAME))
+            with urllib.request.urlopen(url, timeout=4) as r:
                 activo = json.loads(r.read().decode("utf-8")).get("activo")
             if not activo:
                 ref["cancelado"] = True
@@ -596,8 +598,21 @@ def vigilar(url_base, job_id, ref, stop):
         stop.wait(2)
 
 
-FORMATOS = {"png": "PNG", "jpg": "JPEG", "exr": "OPEN_EXR", "exr_multi": "OPEN_EXR_MULTILAYER"}
-MOTORES = {"cycles": "CYCLES", "eevee": "BLENDER_EEVEE_NEXT"}
+FORMATOS_BLENDER = {"png": "PNG", "jpg": "JPEG", "exr": "OPEN_EXR", "exr_multi": "OPEN_EXR_MULTILAYER"}
+FORMATOS_MAYA = {"png": "png", "jpg": "jpeg", "exr": "exr", "exr_multi": "exr"}
+
+
+def motor_eevee_para(version):
+    """Blender 4.2-4.5 usa BLENDER_EEVEE_NEXT; <=4.1 y >=5.0 usan BLENDER_EEVEE."""
+    try:
+        partes = [int(x) for x in str(version).split(".")[:2]]
+        if len(partes) == 2:
+            v = (partes[0], partes[1])
+            if (4, 2) <= v < (5, 0):
+                return "BLENDER_EEVEE_NEXT"
+    except ValueError:
+        pass
+    return "BLENDER_EEVEE"
 
 
 def renderizar(url_base, tarea, escena):
@@ -614,6 +629,7 @@ def renderizar(url_base, tarea, escena):
     t0 = time.time()
     try:
         if software == "blender":
+            ver_usada = version if version not in ("auto", "", None) else BLENDER_AUTO_VER
             exe = BLENDERS.get(version) if version not in ("auto", "", None) else BLENDER_AUTO
             if not exe and version not in ("auto", "", None):
                 exe = asegurar_blender(version, url_base)
@@ -621,19 +637,24 @@ def renderizar(url_base, tarea, escena):
                 raise RuntimeError("Blender %s no disponible en este PC (%s)" %
                                    (version, ", ".join(sorted(BLENDERS)) or "ninguna version"))
             cmd = [exe, "-b", escena]
-            if motor in MOTORES:
-                cmd += ["-E", MOTORES[motor]]
-            if formato in FORMATOS:
-                cmd += ["-F", FORMATOS[formato]]
+            if motor == "cycles":
+                cmd += ["-E", "CYCLES"]
+            elif motor == "eevee":
+                cmd += ["-E", motor_eevee_para(ver_usada)]
+            if formato in FORMATOS_BLENDER:
+                cmd += ["-F", FORMATOS_BLENDER[formato]]
             cmd += ["-o", os.path.join(salida, "frame_####"), "-f", str(frame)]
         elif software == "maya":
             exe = MAYAS.get(version) if version not in ("auto", "", None) else MAYA_AUTO
             if not exe:
                 raise RuntimeError("Maya %s no disponible en este PC (%s)" %
                                    (version, ", ".join(sorted(MAYAS)) or "ninguna version"))
-            fmt = "exr" if formato in ("exr", "exr_multi") else ("jpeg" if formato == "jpg" else "png")
-            cmd = [exe, "-r", "arnold", "-of", fmt,
-                   "-s", str(frame), "-e", str(frame), "-rd", salida]
+            cmd = [exe]
+            if motor in ("arnold", "sw", "hw2"):
+                cmd += ["-r", motor]
+            if formato in FORMATOS_MAYA:
+                cmd += ["-of", FORMATOS_MAYA[formato]]
+            cmd += ["-s", str(frame), "-e", str(frame), "-rd", salida]
             if formato == "exr_multi":
                 mel = ('setAttr "defaultArnoldDriver.mergeAOVs" 1; '
                        'setAttr -type "string" "defaultArnoldDriver.aiTranslator" "exr";')
@@ -752,7 +773,7 @@ def main():
                 log("[AVISO] no pude registrarme: %s" % e)
 
         try:
-            with urllib.request.urlopen(url_base + "/pedir_tarea?hostname=" + HOSTNAME,
+            with urllib.request.urlopen(url_base + "/pedir_tarea?hostname=" + urllib.parse.quote(HOSTNAME),
                                         timeout=8) as r:
                 tarea = json.loads(r.read().decode("utf-8"))
             fallos = 0
@@ -801,7 +822,6 @@ def main():
             log("[ERROR] frame %s: %s" % (frame, e))
             reportar_error(url_base, tarea, e)
         finally:
-            # el temporal del frame se borra siempre: no llena el disco del alumno
             if tmp:
                 shutil.rmtree(tmp, ignore_errors=True)
             for sobrante in glob.glob(os.path.join(CARPETA_CACHE, "frame_%04d_*" % frame)):
@@ -819,6 +839,7 @@ if __name__ == "__main__":
         mejor = sorted(BLENDERS, key=lambda v: [int(p) for p in v.split(".") if p.isdigit()],
                        reverse=True)[0]
         BLENDER_AUTO = BLENDERS[mejor]
+        BLENDER_AUTO_VER = mejor
     MAYA_AUTO = MAYAS[sorted(MAYAS, reverse=True)[0]] if MAYAS else None
     try:
         main()

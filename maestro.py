@@ -1265,7 +1265,22 @@ def main():
     threading.Thread(target=planificador, daemon=True).start()
     escribir_ip_para_agentes()
 
-    servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
+    try:
+        servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)
+    except OSError as e:
+        print("")
+        print("  ERROR: no pude abrir el puerto %s" % PUERTO)
+        print("  Detalle: %s" % e)
+        print("")
+        print("  Lo mas probable es que ya haya otro maestro abierto en este PC.")
+        print("  Cierra esa ventana (o ese proceso) y vuelve a intentar.")
+        print("  Si el puerto lo usa otro programa: set RENDERFARM_PORT=8010")
+        print("")
+        try:
+            input("  Presiona Enter para cerrar...")
+        except Exception:
+            pass
+        sys.exit(1)
     servidor.daemon_threads = True
 
     print("")

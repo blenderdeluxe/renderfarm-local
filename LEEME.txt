@@ -101,11 +101,8 @@ USO
    - Baja Python Embeddable 64 bits desde python.org y lo deja en python.
    - No pide permisos de administrador ni instala nada en el sistema.
    - Si ya existe python\python.exe y funciona, no descarga nada.
-   - Tambien acepta una version o una URL:
-       DESCARGAR_PYTHON.bat 3.12.10
-       DESCARGAR_PYTHON.bat https://www.python.org/ftp/python/3.15.2/python-3.15.2-embed-amd64.zip
-   - Si falla, deja el detalle en descargar_python.log (junto al .bat).
-     Para diagnosticar la red: DESCARGAR_PYTHON.bat /diag
+   - Otra version: DESCARGAR_PYTHON.bat 3.15.2
+   - El progreso de la descarga se ve en la misma ventana.
 1. En tu PC: doble clic en INICIAR_MAESTRO.bat
    - Si Windows pregunta por el firewall: RED PRIVADA y Permitir.
    - Se abre el panel (modo aplicacion) en http://localhost:8000

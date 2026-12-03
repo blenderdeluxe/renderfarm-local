@@ -8,7 +8,7 @@ if not exist "python\python.exe" (
   echo.
   echo  ERROR: no encuentro python\python.exe
   echo  Ejecuta primero DESCARGAR_PYTHON.bat
-  echo  (baja Python Embeddable 64 bits y lo deja en la carpeta python)
+  echo  Baja Python Embeddable 64 bits y lo deja en la carpeta python
   echo.
   pause
   exit /b 1

@@ -16,6 +16,8 @@ if not exist "python\python.exe" (
 echo Iniciando agente de render en %COMPUTERNAME%...
 echo.
 "python\python.exe" agente.py
+set "RC=%ERRORLEVEL%"
 echo.
-echo El agente se detuvo.
+echo El agente se detuvo. Codigo: %RC%
+if not "%RC%"=="0" echo Hubo un error: mira el mensaje de arriba o ejecuta DIAGNOSTICO.bat
 pause

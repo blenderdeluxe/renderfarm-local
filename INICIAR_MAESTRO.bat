@@ -16,6 +16,8 @@ if not exist "python\python.exe" (
 echo Iniciando maestro de render...
 echo.
 "python\python.exe" maestro.py
+set "RC=%ERRORLEVEL%"
 echo.
-echo El maestro se detuvo.
+echo El maestro se detuvo. Codigo: %RC%
+if not "%RC%"=="0" echo Hubo un error: mira el mensaje de arriba o ejecuta DIAGNOSTICO.bat
 pause

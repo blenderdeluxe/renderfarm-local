@@ -138,6 +138,8 @@ REGLAS IMPORTANTES
 
 
 PROBLEMAS TIPICOS
+- Si el maestro dice "Presione una tecla para continuar" y se cierra:
+  ejecuta DIAGNOSTICO.bat y envia el diagnostico.txt que genera.
 - "No encontre el maestro automaticamente": revisa firewall del maestro
   (TCP 8000 y UDP 8912) o escribe la IP en maestro.txt.
 - "Falta version" en un equipo: no tiene esa version instalada; elige

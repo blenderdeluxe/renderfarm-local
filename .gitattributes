@@ -3,3 +3,4 @@
 *.vbs text eol=crlf
 LEEME.txt text eol=crlf
 maestro.txt text eol=crlf
+*.zip binary

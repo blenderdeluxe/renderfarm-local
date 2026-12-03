@@ -32,6 +32,15 @@ set "URL=https://www.python.org/ftp/python/%PYVER%/python-%PYVER%-embed-amd64.zi
 set "ZIP=%TEMP%\python-%PYVER%-embed-amd64.zip"
 set "TMPX=%TEMP%\rf_python_%RANDOM%%RANDOM%"
 
+rem Si el zip viene incluido en esta carpeta, se usa y no se descarga nada
+set "ZIP_LOCAL="
+for %%Z in ("%~dp0python-*-embed-amd64.zip") do set "ZIP_LOCAL=%%~fZ"
+if not defined ZIP_LOCAL goto :sin_zip_local
+for %%Z in ("%ZIP_LOCAL%") do for /f "tokens=2 delims=-" %%V in ("%%~nxZ") do set "PYVER=%%V"
+set "ZIP=%ZIP_LOCAL%"
+set "URL=zip incluido en la carpeta"
+:sin_zip_local
+
 echo.
 echo  RenderFarm - Python Embeddable %PYVER% (64 bits)
 echo  Origen : %URL%
@@ -58,6 +67,7 @@ if exist "%DEST%\python.exe" (
 )
 
 rem --- 3. Descarga -------------------------------------------------
+if defined ZIP_LOCAL goto :zip_listo
 if exist "%ZIP%" del /f /q "%ZIP%" >nul 2>&1
 echo [1/4] Descargando el paquete...
 where curl.exe >nul 2>&1
@@ -78,7 +88,8 @@ for %%A in ("%ZIP%") do if %%~zA LSS 1000000 (
   del /f /q "%ZIP%" >nul 2>&1
   goto :error
 )
-for %%A in ("%ZIP%") do echo       Descargado: %%~zA bytes
+:zip_listo
+for %%A in ("%ZIP%") do echo       Paquete: %%~zA bytes
 
 rem --- 4. Descompresion en carpeta temporal ------------------------
 echo [2/4] Descomprimiendo...
@@ -121,7 +132,7 @@ if errorlevel 1 (
 )
 
 rmdir /s /q "%TMPX%" >nul 2>&1
-del /f /q "%ZIP%" >nul 2>&1
+if not defined ZIP_LOCAL del /f /q "%ZIP%" >nul 2>&1
 
 echo.
 echo Listo. Ya puedes usar INICIAR_MAESTRO.bat o INICIAR_AGENTE.bat.

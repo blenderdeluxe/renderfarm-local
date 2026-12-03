@@ -13,7 +13,8 @@ No hay que instalar nada: todo corre sobre Python Embeddable.
 
 ESTRUCTURA
   renderfarm\
-    python\                 <- paquete Python Embeddable (ya lo tienes)
+    DESCARGAR_PYTHON.bat    <- baja el Python Embeddable 64 bits (1 vez por PC)
+    python\                 <- lo crea DESCARGAR_PYTHON.bat
     maestro.py
     panel.html              <- interfaz (editable sin tocar Python)
     agente.py
@@ -89,6 +90,10 @@ COMO ENCUENTRA EL MAESTRO EL AGENTE (automatico, sin configurar nada)
 
 
 USO
+0. Primera vez en cada PC: doble clic en DESCARGAR_PYTHON.bat
+   - Baja Python Embeddable 64 bits desde python.org y lo deja en python\.
+   - No pide permisos de administrador ni instala nada en el sistema.
+   - Si ya existe python\python.exe y funciona, no descarga nada.
 1. En tu PC: doble clic en INICIAR_MAESTRO.bat
    - Si Windows pregunta por el firewall: RED PRIVADA y Permitir.
    - Se abre el panel (modo aplicacion) en http://localhost:8000
@@ -128,6 +133,10 @@ PROBLEMAS TIPICOS
 - Si un equipo dice "Falta version" y la descarga no arranca: ese PC no
   tiene salida a Internet hacia blender.org, o el proxy del colegio la
   bloquea. Copia el .zip a mano en cache_software\ del maestro.
+- Si DESCARGAR_PYTHON.bat falla al bajar: el proxy del colegio bloquea
+  python.org. Baja el zip en otro PC desde
+  https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip
+  y descomprime su contenido dentro de python\ (debe quedar python\python.exe).
 - Muchos PCs: el cuello de botella es la subida de imagenes por HTTP,
   no el render. 20-30 equipos van sobrados en LAN.
 

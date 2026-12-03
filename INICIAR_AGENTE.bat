@@ -6,7 +6,8 @@ set PYTHONIOENCODING=utf-8
 if not exist "python\python.exe" (
   echo.
   echo  ERROR: no encuentro python\python.exe
-  echo  Descomprime el paquete Python Embeddable dentro de la carpeta "python".
+  echo  Ejecuta primero DESCARGAR_PYTHON.bat
+  echo  (baja Python Embeddable 64 bits y lo deja en la carpeta python)
   echo.
   pause
   exit /b 1

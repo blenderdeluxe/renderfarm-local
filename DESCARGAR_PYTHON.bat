@@ -19,9 +19,10 @@ if /i "%PYVER%"=="/auto" (
 )
 if "%PYVER%"=="" set "PYVER=3.12.10"
 
-echo %PYVER%|findstr /r /c:"^[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul
+rem Validacion sin pasar el valor por el parser de cmd (evita & | > en la version)
+set PYVER|findstr /r /c:"^PYVER=[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$" >nul
 if errorlevel 1 (
-  echo ERROR: version invalida "%PYVER%". Ejemplo: DESCARGAR_PYTHON.bat 3.12.10
+  echo ERROR: version invalida. Ejemplo: DESCARGAR_PYTHON.bat 3.12.10
   goto :error
 )
 

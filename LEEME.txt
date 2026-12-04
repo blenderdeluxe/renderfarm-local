@@ -85,20 +85,20 @@ VERSIONES Y MOTORES
 
 
 COMO ENCUENTRA EL MAESTRO EL AGENTE (automatico, sin configurar nada)
-  1. Variable de entorno o argumento (solo para pruebas).
-  2. maestro.txt -> IP o nombre escrito a mano. Admite VARIAS lineas:
-     se prueban todas en orden, asi sirve de respaldo si cambia la IP.
-     Ejemplo:
-         10.213.4.146
-         PC-DOCENTE
-  3. maestro_cache.txt -> el ultimo maestro que funciono en ese PC.
-  4. Broadcast UDP (puerto 8912).
-  5. El PC docente de la sala por DNS (puesto 00, 01 y 02).
-  6. Escaneo de las subredes de la sala buscando quien responde como
-     maestro en el puerto 8000 (1-3 segundos).
-  7. Si nada responde, pregunta la IP por consola y reintenta.
+  0. Aviso directo del maestro (UDP 8913): cuando el maestro cambia de IP
+     avisa a cada PC que ya lo conocia. Este aviso SI cruza subredes.
+  1. maestro.txt (admite varias lineas, se prueban en orden) o variable
+     de entorno RENDERFARM_MAESTRO.
+  2. maestro_cache.txt: ultima IP y nombre del maestro. Si la IP cambia,
+     el nombre se resuelve por DNS local.
+  3. El PC docente de la sala por DNS (puestos 00, 01 y 02).
+  4. Broadcast UDP (puerto 8912): solo sirve dentro de la misma subred.
+  5. Escaneo de la subred propia buscando quien responde en el puerto 8000.
+  6. Si no encuentra nada, reintenta solo cada 5 segundos. Nunca se queda
+     esperando que alguien escriba en la consola.
 
-  Al conectar guarda la direccion en maestro_cache.txt.
+  Al conectar guarda la direccion y el nombre del maestro en maestro_cache.txt.
+  El maestro revisa su IP cada 15 s y avisa a los agentes si cambio.
 
 
 USO
@@ -146,10 +146,11 @@ PROBLEMAS TIPICOS
   ejecuta DIAGNOSTICO.bat y envia el diagnostico.txt que genera.
 - "No encontre el maestro automaticamente": revisa firewall del maestro
   (TCP 8000 y UDP 8912) o escribe la IP en maestro.txt (una o varias lineas).
-- Si el maestro cambio de IP (pasa cuando el router da IP automatica):
-  el agente busca en su propia subred y no cruza a otra. Pon la IP nueva
-  en maestro.txt de cada PC alumno, o pide IP fija/reserva DHCP en el
-  PC docente para que no vuelva a pasar.
+- Si el maestro cambia de IP: se avisa solo (UDP 8913) a los PC que ya lo
+  conocian y ademas el agente recuerda su nombre para resolverlo por DNS.
+  Para que el aviso llegue, permite python.exe en redes privadas en el
+  Firewall de Windows de los PC alumnos (UDP 8913 entrante).
+  Si nada de eso funciona, escribe la IP nueva en maestro.txt.
 - Para ver que paso: agente.log y maestro.log (quedan en la carpeta, con
   fecha y hora, aunque cierres la ventana).
 - "Falta version" en un equipo: no tiene esa version instalada; elige

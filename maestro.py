@@ -20,6 +20,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 PUERTO = int(os.environ.get("RENDERFARM_PORT", "8000"))
 PUERTO_UDP = 8912
+PUERTO_UDP_AGENTE = 8913   # avisos directos a los agentes (cruzan subred)
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 LOG_ARCHIVO = os.path.join(BASE, "maestro.log")
@@ -1256,6 +1257,71 @@ def responder_descubrimiento():
             continue
 
 
+def notificar_agentes(ip_actual, solo_desconectados=False):
+    """Avisa por UDP directo a los agentes conocidos cual es la IP del maestro."""
+    ahora = time.time()
+    destinos = set()
+    with lock:
+        for n in nodos.values():
+            ip = n.get("ip")
+            if not ip or ip in ("127.0.0.1", ""):
+                continue
+            if solo_desconectados and (ahora - n.get("ultimo", 0)) <= 30:
+                continue
+            destinos.add(ip)
+    if not destinos:
+        return
+    msg = ("RENDERFARM_MASTER %s %s %s" % (ip_actual, PUERTO, MI_HOSTNAME)).encode("utf-8")
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        for ip in destinos:
+            try:
+                s.sendto(msg, (ip, PUERTO_UDP_AGENTE))
+            except OSError:
+                pass
+    finally:
+        s.close()
+    log_evento("info", "Aviso de IP enviado a %d agente(s)" % len(destinos))
+
+
+def _actualizar_maestro_txt(ip_vieja, ip_nueva):
+    """Refresca maestro.txt del propio maestro si tenia la IP vieja."""
+    ruta = os.path.join(BASE, "maestro.txt")
+    try:
+        valor = ""
+        if os.path.exists(ruta):
+            with open(ruta, encoding="utf-8", errors="ignore") as f:
+                for linea in f:
+                    linea = linea.split("#")[0].strip()
+                    if linea:
+                        valor = linea
+                        break
+        if valor in ("", ip_vieja):
+            with open(ruta, "w", encoding="utf-8") as f:
+                f.write("# IP o nombre del PC maestro. Generado automaticamente.\n%s\n" % ip_nueva)
+    except OSError:
+        pass
+
+
+def vigilar_red():
+    """Detecta cambios de IP del maestro y re-engancha a los agentes."""
+    global MI_IP
+    while True:
+        try:
+            nueva_ip = ip_local()
+            if nueva_ip and nueva_ip != "127.0.0.1" and nueva_ip != MI_IP:
+                vieja = MI_IP
+                MI_IP = nueva_ip
+                log_evento("warn", "Cambio de IP: %s -> %s. Avisando a los agentes..." % (vieja, MI_IP))
+                _actualizar_maestro_txt(vieja, MI_IP)
+                notificar_agentes(MI_IP, solo_desconectados=False)
+            else:
+                notificar_agentes(MI_IP, solo_desconectados=True)
+        except Exception as e:
+            log_evento("warn", "vigilar_red: %s" % e)
+        time.sleep(15)
+
+
 def escribir_ip_para_agentes():
     ruta = os.path.join(BASE, "maestro.txt")
     valor = ""
@@ -1277,6 +1343,7 @@ def main():
     threading.Thread(target=responder_descubrimiento, daemon=True).start()
     threading.Thread(target=planificador, daemon=True).start()
     escribir_ip_para_agentes()
+    threading.Thread(target=vigilar_red, daemon=True).start()
 
     try:
         servidor = ThreadingHTTPServer(("0.0.0.0", PUERTO), Handler)

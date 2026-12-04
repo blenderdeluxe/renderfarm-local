@@ -25,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 PUERTO_HTTP_DEFECTO = 8000
 PUERTO_UDP = 8912
+PUERTO_UDP_AGENTE = 8913   # avisos directos del maestro (cruzan subred)
+MAESTRO_ANUNCIADO = {"url": None, "ts": 0}
 ES_WINDOWS = os.name == "nt"
 SIN_VENTANA = 0x08000000 if ES_WINDOWS else 0
 
@@ -395,20 +397,58 @@ def es_maestro(url, timeout=1.5):
         return False
 
 
-def leer_cache():
-    ruta = os.path.join(BASE, "maestro_cache.txt")
-    if os.path.exists(ruta):
-        with open(ruta, encoding="utf-8", errors="ignore") as f:
-            return f.read().strip()
-    return ""
-
-
-def guardar_cache(url):
+def info_maestro(url, timeout=1.5):
+    """Devuelve el hostname del maestro si responde; None si ahi no hay maestro."""
     try:
+        with urllib.request.urlopen(url + "/identificar", timeout=timeout) as r:
+            d = json.loads(r.read().decode("utf-8"))
+        if d.get("servicio") == "renderfarm-local":
+            return d.get("hostname") or ""
+    except Exception:
+        pass
+    return None
+
+
+def leer_cache():
+    """Guarda la URL del maestro y su hostname: sirve para resolverlo por DNS."""
+    ruta = os.path.join(BASE, "maestro_cache.txt")
+    if not os.path.exists(ruta):
+        return []
+    with open(ruta, encoding="utf-8", errors="ignore") as f:
+        return [l.strip() for l in f if l.strip()]
+
+
+def guardar_cache(url, hostname=""):
+    try:
+        lineas = [url]
+        if hostname:
+            lineas.append(hostname)
         with open(os.path.join(BASE, "maestro_cache.txt"), "w", encoding="utf-8") as f:
-            f.write(url + "\n")
+            f.write("\n".join(lineas) + "\n")
     except OSError:
         pass
+
+
+def escuchar_avisos_maestro():
+    """Recibe el aviso directo del maestro cuando cambia de IP o de subred."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        s.bind(("", PUERTO_UDP_AGENTE))
+    except OSError as e:
+        log("[AVISO] no pude escuchar avisos del maestro en UDP %s: %s" % (PUERTO_UDP_AGENTE, e))
+        return
+    while True:
+        try:
+            datos, _addr = s.recvfrom(1024)
+            texto = datos.decode("utf-8", "ignore").strip()
+            if texto.startswith("RENDERFARM_MASTER"):
+                partes = texto.split()
+                if len(partes) >= 3:
+                    MAESTRO_ANUNCIADO["url"] = "http://%s:%s" % (partes[1], partes[2])
+                    MAESTRO_ANUNCIADO["ts"] = time.time()
+        except OSError:
+            continue
 
 
 def descubrir_udp(segundos=6):
@@ -503,63 +543,75 @@ def buscar_por_escaneo():
 
 
 def buscar_maestro():
+    intento = 0
     while True:
-        for configurado, origen in leer_config():
-            url = resolver(configurado)
-            if url and es_maestro(url):
+        intento += 1
+
+        # 0. Aviso directo del maestro (UDP unicast: cruza subredes)
+        anunciado = MAESTRO_ANUNCIADO.get("url")
+        if anunciado:
+            host_m = info_maestro(anunciado, 2.0)
+            if host_m is not None:
+                log("[CONECTADO] maestro por aviso directo: %s" % anunciado)
+                guardar_cache(anunciado, host_m)
+                MAESTRO_ANUNCIADO["url"] = None
+                return anunciado
+
+        # 1. maestro.txt / variable de entorno / argumento (varias lineas, en orden)
+        for destino, origen in leer_config():
+            url = resolver(destino)
+            host_m = info_maestro(url, 1.5) if url else None
+            if host_m is not None:
                 log("[CONECTADO] maestro (%s): %s" % (origen, url))
-                guardar_cache(url)
+                guardar_cache(url, host_m)
                 return url
-            log("[AVISO] '%s' (%s) no responde. Sigo buscando..." % (configurado, origen))
+            log("[AVISO] '%s' (%s) no responde. Sigo buscando..." % (destino, origen))
 
-        cache = leer_cache()
-        if cache and es_maestro(cache, 1.5):
-            log("[CONECTADO] ultimo maestro conocido: %s" % cache)
-            return cache
-
-        if os.environ.get("RENDERFARM_SIN_UDP"):
-            log("[1/3] broadcast UDP desactivado (modo prueba)")
-        else:
-            log("[1/3] preguntando por broadcast UDP...")
-            url = descubrir_udp(6)
-            if url and es_maestro(url):
-                log("[CONECTADO] maestro por broadcast: %s" % url)
-                guardar_cache(url)
+        # 2. Cache: ultima IP conocida y hostname del maestro (DNS local)
+        for entrada in leer_cache():
+            url = resolver(entrada)
+            host_m = info_maestro(url, 1.5) if url else None
+            if host_m is not None:
+                log("[CONECTADO] maestro recuperado por cache/DNS: %s" % url)
+                guardar_cache(url, host_m)
                 return url
 
-        log("[2/3] probando el PC docente de la sala...")
+        # 3. El PC docente de la sala por DNS (puestos 00, 01 y 02)
         if len(HOSTNAME) > 2:
             prefijo = HOSTNAME[:-2]
             for puesto in ("00", "01", "02"):
                 url = resolver(prefijo + puesto)
-                if url and es_maestro(url):
+                host_m = info_maestro(url, 1.5) if url else None
+                if host_m is not None:
                     log("[CONECTADO] maestro en %s: %s" % (prefijo + puesto, url))
-                    guardar_cache(url)
+                    guardar_cache(url, host_m)
                     return url
 
-        log("[3/3] escaneando la red buscando el servicio...")
-        url = buscar_por_escaneo()
-        if url:
-            log("[CONECTADO] maestro encontrado por escaneo: %s" % url)
-            guardar_cache(url)
-            return url
-
-        log("")
-        log("No encontre el maestro automaticamente.")
-        log("Puedes escribir la IP del maestro en maestro.txt (una sola linea).")
-        try:
-            texto = input("IP del PC maestro (Enter para reintentar): ").strip()
-        except (EOFError, OSError, KeyboardInterrupt):
-            texto = ""
-        if texto:
-            url = resolver(texto)
-            if url and es_maestro(url):
-                guardar_cache(url)
-                return url
-            log("Sin respuesta en '%s'." % texto)
+        # 4. Broadcast UDP (solo sirve dentro de la misma subred)
+        if os.environ.get("RENDERFARM_SIN_UDP"):
+            log("broadcast UDP desactivado (modo prueba)")
         else:
-            log("Reintentando en 3 segundos...")
-            time.sleep(3)
+            log("preguntando por broadcast UDP...")
+            url = descubrir_udp(4)
+            host_m = info_maestro(url, 1.5) if url else None
+            if host_m is not None:
+                log("[CONECTADO] maestro por broadcast: %s" % url)
+                guardar_cache(url, host_m)
+                return url
+
+        # 5. Escaneo de la subred propia (cada 3 intentos, para no saturar)
+        if intento % 3 == 1:
+            log("escaneando la subred buscando el maestro...")
+            url = buscar_por_escaneo()
+            if url:
+                host_m = info_maestro(url, 1.5)
+                log("[CONECTADO] maestro por escaneo: %s" % url)
+                guardar_cache(url, host_m or "")
+                return url
+
+        log("[AVISO] maestro no encontrado (intento %d). Reintento en 5 s." % intento)
+        log("Si la red no lo encuentra, escribe la IP del maestro en maestro.txt.")
+        time.sleep(5)
 
 
 # ---------------------------------------------------------------- trabajo
@@ -777,12 +829,21 @@ def main():
         "arranque": True,
     }
 
+    threading.Thread(target=escuchar_avisos_maestro, daemon=True).start()
     url_base = buscar_maestro()
     ultimo_registro = 0
     fallos = 0
     carpeta_actual = ""
 
     while True:
+        aviso = MAESTRO_ANUNCIADO.get("url")
+        if aviso and aviso != url_base and (time.time() - MAESTRO_ANUNCIADO.get("ts", 0)) < 180:
+            if info_maestro(aviso, 2.0) is not None:
+                log("[CONECTADO] el maestro aviso su nueva direccion: %s" % aviso)
+                url_base = aviso
+                MAESTRO_ANUNCIADO["url"] = None
+                ultimo_registro = 0
+                fallos = 0
         if time.time() - ultimo_registro > 240:
             try:
                 registrar(url_base, payload)

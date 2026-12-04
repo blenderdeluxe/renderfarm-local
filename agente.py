@@ -651,12 +651,13 @@ class Cancelado(Exception):
     pass
 
 
-def vigilar(url_base, job_id, ref, stop):
+def vigilar(url_base, job_id, frame, ref, stop):
     """Si el maestro cancelo el trabajo, mata el render al instante."""
     while not stop.is_set():
         try:
             url = (url_base + "/job_activo?job_id=" + urllib.parse.quote(str(job_id))
-                   + "&hostname=" + urllib.parse.quote(HOSTNAME))
+                   + "&hostname=" + urllib.parse.quote(HOSTNAME)
+                   + "&frame=" + urllib.parse.quote(str(frame)))
             with urllib.request.urlopen(url, timeout=4) as r:
                 activo = json.loads(r.read().decode("utf-8")).get("activo")
             if not activo:
@@ -784,7 +785,8 @@ def renderizar(url_base, tarea, escena):
                                 creationflags=FLAGS_RENDER)
         ref = {"proc": proc, "cancelado": False}
         stop = threading.Event()
-        hilo = threading.Thread(target=vigilar, args=(url_base, tarea["job_id"], ref, stop),
+        hilo = threading.Thread(target=vigilar,
+                                args=(url_base, tarea["job_id"], frame, ref, stop),
                                 daemon=True)
         hilo.start()
 

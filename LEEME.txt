@@ -143,6 +143,9 @@ VELOCIDAD: GPU O CPU
   si un equipo marca 90 s mientras otro marca 16 s, ese quedo en CPU
   o tiene una tarjeta mucho mas lenta. La primera vez con OptiX tarda
   un poco mas porque compila los kernels.
+  Si un equipo marca "2 agentes" al lado del nombre, hay dos ventanas
+  del agente abiertas en ese PC: compiten por la GPU y va mas lento.
+  Cerrar la de mas (Administrador de tareas > python.exe).
 
 SIN VENTANA NEGRA (opcional)
   INICIAR_MAESTRO_SILENCIOSO.vbs y INICIAR_AGENTE_SILENCIOSO.vbs arrancan

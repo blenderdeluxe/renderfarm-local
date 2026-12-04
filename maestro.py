@@ -1054,11 +1054,24 @@ class Handler(BaseHTTPRequestHandler):
         if u.path == "/job_activo":
             jid = q.get("job_id", [""])[0]
             host = q.get("hostname", [""])[0]
+            try:
+                num = int(q.get("frame", ["0"])[0])
+            except ValueError:
+                num = 0
             with lock:
                 if host and host in nodos:
                     nodos[host]["ultimo"] = time.time()
                 # Pausar reparto no mata los frames que ya estan renderizando; solo cancelar lo hace
                 activo = bool(trabajo and trabajo["id"] == jid and not trabajo.get("cancelado"))
+                if activo and num:
+                    f = trabajo["frames"].get(num)
+                    # Si el frame se borro (rango acortado) o se reasigno a otro PC,
+                    # este agente debe matar su Blender: si no, quedan dos renders
+                    # quemando la misma GPU y el nodo parece 5 veces mas lento.
+                    activo = bool(f and f.get("estado") == "en_proceso"
+                                  and f.get("nodo") == host)
+                    if not activo:
+                        log_evento("warn", "Frame %s ya no es de %s: se le pide cortar" % (num, host))
             self._json({"activo": activo})
             return
 

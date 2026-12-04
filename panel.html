@@ -1438,6 +1438,8 @@ function pintarEquipos(d){
   $('eq_wrap').hidden = d.nodos.length === 0;
   $('eq_vacio').hidden = d.nodos.length > 0;
   $('eq_hint').textContent = d.nodos.length + (d.nodos.length === 1 ? ' conectado' : ' conectados');
+  var porIp = {};
+  d.nodos.forEach(function(n){ if(n.ip){ porIp[n.ip] = (porIp[n.ip] || 0) + 1; } });
   $('eq_body').innerHTML = d.nodos.map(function(n){
     var chip = n.estado === 'renderizando' ? ('<span class="chip run"><i></i>Frame ' + (n.frame_actual !== null ? n.frame_actual : '…') + '</span>')
       : n.estado === 'sin_version' ? '<span class="chip err"><i></i>Falta versión</span>'
@@ -1447,7 +1449,9 @@ function pintarEquipos(d){
     var ver = (n.blenders||[]).map(function(v){ return '<span class="sw">B ' + esc(v) + '</span>'; }).join('')
             + (n.mayas||[]).map(function(v){ return '<span class="sw">M ' + esc(v) + '</span>'; }).join('');
     return '<tr>' +
-      '<td class="name">' + esc(n.hostname) + '</td>' +
+      '<td class="name">' + esc(n.hostname) +
+        (porIp[n.ip] > 1 ? ' <span class="tag" style="background:#7f1d1d;color:#fff" title="Hay mas de un agente en esta IP: compiten por la misma GPU y el equipo parece mas lento">' + porIp[n.ip] + ' agentes</span>' : '') +
+        '</td>' +
       '<td class="mono">' + esc(n.ip || '—') + '</td>' +
       '<td class="num">' + esc(n.cpu) + '</td>' +
       '<td>' + (n.gpu && n.gpu !== 'No detectada' ? esc(n.gpu) : '<span class="muted" title="Sin GPU NVIDIA detectada: este equipo renderiza en CPU">sin GPU</span>') + '</td>' +

@@ -13,3 +13,8 @@ maestro.txt.local
 
 # Distribucion del Python Embeddable (binario, no va al repo)
 python/
+agente.log
+agente.log.1
+maestro.log
+maestro.log.1
+maestro_consola.log

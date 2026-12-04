@@ -52,6 +52,13 @@ netstat -ano | findstr ":8000" >>"%OUT%" 2>&1
 call :w
 call :w --- archivos de la carpeta ---
 dir /b >>"%OUT%" 2>&1
+call :w
+call :w --- red (IPv4) ---
+ipconfig | findstr /i "IPv4" >>"%OUT%" 2>&1
+call :w --- puerto 8000 (maestro) ---
+netstat -an | findstr ":8000" >>"%OUT%" 2>&1
+call :w --- puerto 8912 (descubrimiento) ---
+netstat -an | findstr ":8912" >>"%OUT%" 2>&1
 call :w === FIN ===
 
 echo.

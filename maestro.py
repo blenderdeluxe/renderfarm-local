@@ -22,6 +22,7 @@ PUERTO = int(os.environ.get("RENDERFARM_PORT", "8000"))
 PUERTO_UDP = 8912
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+LOG_ARCHIVO = os.path.join(BASE, "maestro.log")
 PANEL = os.path.join(BASE, "panel.html")
 CARPETA_SALIDA = os.path.join(BASE, "renders_terminados")
 ARCHIVO_ESTADO = os.path.join(BASE, "estado_trabajo.json")
@@ -177,6 +178,17 @@ def habilitar_ansi():
 COLOR = habilitar_ansi()
 
 
+def _log_archivo(linea):
+    """Deja rastro en maestro.log aunque la ventana se cierre."""
+    try:
+        if os.path.exists(LOG_ARCHIVO) and os.path.getsize(LOG_ARCHIVO) > 2 * 1024 * 1024:
+            os.replace(LOG_ARCHIVO, LOG_ARCHIVO + ".1")
+        with open(LOG_ARCHIVO, "a", encoding="utf-8", errors="replace") as f:
+            f.write(linea + "\n")
+    except OSError:
+        pass
+
+
 def log_evento(nivel, texto):
     eventos.append({"t": time.time(), "nivel": nivel, "texto": texto})
     if len(eventos) > 400:
@@ -185,6 +197,7 @@ def log_evento(nivel, texto):
     color = ANSI.get(nivel, "") if COLOR else ""
     reset = "\033[0m" if COLOR else ""
     print("%s  %s%-4s%s %s" % (time.strftime("%H:%M:%S"), color, etiqueta, reset, texto), flush=True)
+    _log_archivo("%s  %-4s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), etiqueta, texto))
 
 
 def ip_local():

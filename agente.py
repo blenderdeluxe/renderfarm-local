@@ -17,6 +17,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import traceback
 import urllib.parse
 import urllib.request
 import zipfile
@@ -28,6 +29,7 @@ ES_WINDOWS = os.name == "nt"
 SIN_VENTANA = 0x08000000 if ES_WINDOWS else 0
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+LOG_ARCHIVO = os.path.join(BASE, "agente.log")
 CARPETA_CACHE = os.path.abspath(os.environ.get("RENDERFARM_CACHE")
                                 or os.path.join(BASE, "cache_agente"))
 os.makedirs(CARPETA_CACHE, exist_ok=True)
@@ -70,6 +72,17 @@ def log_ok(msg):
     log(msg, "ok")
 
 
+def _log_archivo(linea):
+    """Deja rastro en agente.log aunque la ventana se cierre."""
+    try:
+        if os.path.exists(LOG_ARCHIVO) and os.path.getsize(LOG_ARCHIVO) > 1024 * 1024:
+            os.replace(LOG_ARCHIVO, LOG_ARCHIVO + ".1")
+        with open(LOG_ARCHIVO, "a", encoding="utf-8", errors="replace") as f:
+            f.write(linea + "\n")
+    except OSError:
+        pass
+
+
 def log(msg, nivel=None):
     """Linea uniforme: hora, nivel y mensaje. Acepta el nivel por prefijo."""
     msg = (msg or "").strip()
@@ -85,6 +98,7 @@ def log(msg, nivel=None):
     color = ANSI[nivel] if COLOR else ""
     reset = "\033[0m" if COLOR else ""
     print("%s  %s%-4s%s %s" % (time.strftime("%H:%M:%S"), color, etiqueta, reset, msg), flush=True)
+    _log_archivo("%s  %-4s %s" % (time.strftime("%Y-%m-%d %H:%M:%S"), etiqueta, msg))
 
 
 # ---------------------------------------------------------------- hardware
@@ -527,6 +541,7 @@ def buscar_maestro():
 
         log("")
         log("No encontre el maestro automaticamente.")
+        log("Puedes escribir la IP del maestro en maestro.txt (una sola linea).")
         try:
             texto = input("IP del PC maestro (Enter para reintentar): ").strip()
         except (EOFError, OSError, KeyboardInterrupt):
@@ -847,4 +862,8 @@ if __name__ == "__main__":
         log("agente detenido")
     except Exception as e:
         log("error fatal: %s" % e)
-        input("Presiona Enter para cerrar...")
+        _log_archivo(traceback.format_exc())
+        try:
+            input("Presiona Enter para cerrar...")
+        except Exception:
+            pass

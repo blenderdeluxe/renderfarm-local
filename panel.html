@@ -511,6 +511,14 @@
               <select id="f_motor"></select>
             </div>
             <div class="field">
+              <label for="f_dispositivo">Dispositivo</label>
+              <select id="f_dispositivo">
+                <option value="gpu">GPU (OptiX / CUDA)</option>
+                <option value="auto">Según la escena</option>
+                <option value="cpu">CPU</option>
+              </select>
+            </div>
+            <div class="field">
               <label for="f_formato">Formato</label>
               <select id="f_formato">
                 <option value="auto">Según la escena</option>
@@ -558,7 +566,7 @@
         <div class="card-head"><h2>Equipos conectados</h2><span class="muted small" id="eq_hint"></span></div>
         <div class="table-wrap" id="eq_wrap" hidden>
           <table>
-            <thead><tr><th>Equipo</th><th>IP</th><th>CPU</th><th>GPU</th><th>Versiones</th><th>Estado</th><th>Aporte</th><th></th></tr></thead>
+            <thead><tr><th>Equipo</th><th>IP</th><th>CPU</th><th>GPU</th><th>Versiones</th><th>Estado</th><th title="Segundos por frame (promedio)">Seg/frame</th><th>Aporte</th><th></th></tr></thead>
             <tbody id="eq_body"></tbody>
           </table>
         </div>
@@ -1209,6 +1217,7 @@ function pintarMonitor(d){
 
   var tags = '<span class="tag">' + esc(t.software.toUpperCase()) + ' ' + esc(t.version) + '</span>';
   if(t.motor !== 'auto') tags += '<span class="tag">' + esc(t.motor) + '</span>';
+  if(t.dispositivo && t.dispositivo !== 'auto') tags += '<span class="tag">' + esc(t.dispositivo.toUpperCase()) + '</span>';
   if(t.formato !== 'auto') tags += '<span class="tag">' + esc(t.formato) + '</span>';
   if(t.cancelado) tags += '<span class="tag err">cancelado</span>';
   else if(!activo) tags += '<span class="tag ok">terminado</span>';
@@ -1403,6 +1412,7 @@ function encolar(){
     software: $('f_software').value,
     version: $('f_version').value,
     motor: $('f_motor').value,
+    dispositivo: $('f_dispositivo').value,
     formato: $('f_formato').value,
     inicio: parseInt($('f_inicio').value,10),
     fin: parseInt($('f_fin').value,10),
@@ -1440,9 +1450,10 @@ function pintarEquipos(d){
       '<td class="name">' + esc(n.hostname) + '</td>' +
       '<td class="mono">' + esc(n.ip || '—') + '</td>' +
       '<td class="num">' + esc(n.cpu) + '</td>' +
-      '<td>' + esc(n.gpu) + '</td>' +
+      '<td>' + (n.gpu && n.gpu !== 'No detectada' ? esc(n.gpu) : '<span class="muted" title="Sin GPU NVIDIA detectada: este equipo renderiza en CPU">sin GPU</span>') + '</td>' +
       '<td>' + (ver || '<span class="muted">—</span>') + '</td>' +
       '<td>' + chip + '</td>' +
+      '<td class="num">' + (n.promedio_seg ? n.promedio_seg + ' s' : '<span class="muted">—</span>') + '</td>' +
       '<td><span class="aporte"><i style="width:' + n.aporte + '%"></i></span><span class="num small muted">' + n.frames + '</span></td>' +
       '<td><button class="btn btn-sm" onclick="pausarNodo(\'' + esc(n.hostname) + '\',' + (n.pausado ? 'false' : 'true') + ')">' +
         (n.pausado ? 'Reanudar' : 'Pausar') + '</button></td></tr>';

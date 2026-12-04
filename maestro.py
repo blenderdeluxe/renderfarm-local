@@ -377,6 +377,7 @@ def resumen_de(j):
         "version": j.get("version", "auto"),
         "motor": j.get("motor", "auto"),
         "formato": j.get("formato", "auto"),
+        "dispositivo": j.get("dispositivo", "auto"),
         "timeout": j.get("timeout", 900),
         "salida": j["carpeta_salida"],
         "rango": [j["inicio"], j["fin"]],
@@ -476,6 +477,8 @@ def resumen_nodos():
             "ip": n.get("ip", ""),
             "cpu": n.get("cpu", "?"),
             "gpu": n.get("gpu", "?"),
+            "seg": n.get("ultimo_seg"),
+            "promedio_seg": n.get("promedio_seg"),
             "blender": bool(n.get("blender")),
             "maya": bool(n.get("maya")),
             "blenders": sorted((n.get("blenders") or {}), reverse=True),
@@ -692,6 +695,7 @@ def crear_job(datos):
         "version": datos.get("version", "auto"),
         "motor": datos.get("motor", "auto"),
         "formato": datos.get("formato", "auto"),
+        "dispositivo": (datos.get("dispositivo") or "auto").strip().lower(),
         "timeout": timeout,
         "carpeta_salida": carpeta,
         "hash": hash_archivo(ruta),
@@ -827,6 +831,7 @@ def asignar(hostname):
                     "version": ver,
                     "motor": trabajo.get("motor", "auto"),
                     "formato": trabajo.get("formato", "auto"),
+                    "dispositivo": trabajo.get("dispositivo", "auto"),
                     "nombre_archivo": os.path.basename(trabajo["archivo"]),
                     "tamano": os.path.getsize(trabajo["archivo"]),
                     "hash": trabajo.get("hash", ""),
@@ -981,6 +986,7 @@ class Handler(BaseHTTPRequestHandler):
                 c = [{"id": j["id"], "archivo": os.path.basename(j["archivo"]),
                       "software": j["software"], "version": j.get("version", "auto"),
                       "motor": j.get("motor", "auto"), "formato": j.get("formato", "auto"),
+                      "dispositivo": j.get("dispositivo", "auto"),
                       "rango": [j["inicio"], j["fin"]], "total": len(j["frames"]),
                       "creado": round(time.time() - j.get("creado_ts", time.time()))}
                      for j in cola]
@@ -1441,6 +1447,13 @@ class Handler(BaseHTTPRequestHandler):
                     f["detalle"] = ""
                     f["archivo"] = nombre
                     f["fin_ts"] = time.time()
+                    if f.get("inicio_ts"):
+                        dur = f["fin_ts"] - f["inicio_ts"]
+                        nodo = nodos.get(host)
+                        if nodo is not None:
+                            nodo["ultimo_seg"] = round(dur, 1)
+                            previo = nodo.get("promedio_seg") or dur
+                            nodo["promedio_seg"] = round(previo * 0.7 + dur * 0.3, 1)
                     guardar_estado()
                     log_evento("ok", "Frame %s listo en %s - %s (%d KB)" %
                                (frame, host, nombre, recibido // 1024))

@@ -677,6 +677,44 @@ FORMATOS_BLENDER = {"png": "PNG", "jpg": "JPEG", "exr": "OPEN_EXR", "exr_multi":
 FORMATOS_MAYA = {"png": "png", "jpg": "jpeg", "exr": "exr", "exr_multi": "exr"}
 
 
+def expr_dispositivo(modo):
+    """Codigo que Blender ejecuta al abrir la escena para fijar GPU o CPU."""
+    if modo == "cpu":
+        return ("import bpy\n"
+                "try:\n"
+                "    bpy.context.scene.cycles.device = 'CPU'\n"
+                "except Exception:\n"
+                "    pass\n"
+                "print('RFGPU:CPU')\n")
+    return (
+        "import bpy\n"
+        "elegido = None\n"
+        "try:\n"
+        "    prefs = bpy.context.preferences.addons['cycles'].preferences\n"
+        "    for tipo in ('OPTIX', 'CUDA', 'HIP', 'METAL', 'ONEAPI'):\n"
+        "        try:\n"
+        "            prefs.compute_device_type = tipo\n"
+        "            prefs.get_devices()\n"
+        "            if any(d.type == tipo for d in prefs.devices):\n"
+        "                elegido = tipo\n"
+        "                break\n"
+        "        except Exception:\n"
+        "            pass\n"
+        "    if elegido:\n"
+        "        for d in prefs.devices:\n"
+        "            d.use = (d.type == elegido)\n"
+        "        bpy.context.scene.cycles.device = 'GPU'\n"
+        "except Exception:\n"
+        "    elegido = None\n"
+        "if not elegido:\n"
+        "    try:\n"
+        "        bpy.context.scene.cycles.device = 'CPU'\n"
+        "    except Exception:\n"
+        "        pass\n"
+        "print('RFGPU:' + (elegido or 'CPU'))\n"
+    )
+
+
 def motor_eevee_para(version):
     """Blender 4.2-4.5 usa BLENDER_EEVEE_NEXT; <=4.1 y >=5.0 usan BLENDER_EEVEE."""
     try:
@@ -695,6 +733,7 @@ def renderizar(url_base, tarea, escena):
     version = tarea.get("version", "auto")
     motor = tarea.get("motor", "auto")
     formato = (tarea.get("formato") or "auto").strip().lower()
+    dispositivo = (tarea.get("dispositivo") or "auto").strip().lower()
     frame = tarea["frame"]
     timeout = int(tarea.get("timeout") or 900)
     if TIMEOUT_RENDER:
@@ -716,6 +755,8 @@ def renderizar(url_base, tarea, escena):
                 cmd += ["-E", "CYCLES"]
             elif motor == "eevee":
                 cmd += ["-E", motor_eevee_para(ver_usada)]
+            if dispositivo in ("gpu", "cpu"):
+                cmd += ["--python-expr", expr_dispositivo(dispositivo)]
             if formato in FORMATOS_BLENDER:
                 cmd += ["-F", FORMATOS_BLENDER[formato]]
             cmd += ["-o", os.path.join(salida, "frame_####"), "-f", str(frame)]
@@ -749,6 +790,10 @@ def renderizar(url_base, tarea, escena):
 
         try:
             salida_txt = proc.communicate(timeout=timeout)[0].decode("utf-8", "ignore")
+            for _linea in salida_txt.splitlines():
+                if _linea.strip().startswith("RFGPU:"):
+                    log("  dispositivo: %s" % _linea.strip()[6:])
+                    break
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.communicate()

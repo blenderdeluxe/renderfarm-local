@@ -133,6 +133,17 @@ EXTRA DEL PANEL
     Los EXR se ven porque el agente sube un JPG del pase combined.
   - El render corre con prioridad baja: el PC queda usable.
 
+VELOCIDAD: GPU O CPU
+  En Cola, "Dispositivo" decide como renderiza Cycles:
+    GPU (OptiX/CUDA)  usa la tarjeta NVIDIA. OptiX es el mas rapido.
+    Segun la escena    respeta lo que ya tiene guardado el .blend.
+    CPU                fuerza procesador (util si la GPU falla).
+  Si un PC no tiene NVIDIA, con "GPU" cae solo a CPU y lo deja en
+  agente.log. En Equipos se ve "sin GPU" y la columna Seg/frame:
+  si un equipo marca 90 s mientras otro marca 16 s, ese quedo en CPU
+  o tiene una tarjeta mucho mas lenta. La primera vez con OptiX tarda
+  un poco mas porque compila los kernels.
+
 SIN VENTANA NEGRA (opcional)
   INICIAR_MAESTRO_SILENCIOSO.vbs y INICIAR_AGENTE_SILENCIOSO.vbs arrancan
   lo mismo sin consola visible. CREAR_ACCESOS_DIRECTOS.bat crea en el

@@ -1,5 +1,4 @@
-# Deja este archivo vacio (solo comentarios) o escribe la IP o el nombre
-# del PC maestro. El maestro lo rellena automaticamente al arrancar.
-#
-# Ejemplo:
-# 192.168.1.50
+# IP o nombre del PC maestro.
+# El maestro escribe aqui su IP automaticamente al arrancar.
+# En los PC alumnos se puede dejar vacio: lo encuentran por red.
+# Si la red no lo encuentra, escribir la IP a mano en una sola linea.

@@ -328,19 +328,25 @@ def limpiar_cache(conservar=None):
 
 # ---------------------------------------------------------------- maestro
 def leer_config():
+    """Candidatos de maestro, en orden: entorno, argumento, maestro.txt.
+
+    maestro.txt admite varias lineas: se prueban todas en orden, asi se puede
+    dejar la IP fija y un nombre de equipo como respaldo.
+    """
+    candidatos = []
     if os.environ.get("RENDERFARM_MAESTRO"):
-        return os.environ["RENDERFARM_MAESTRO"].strip(), "variable de entorno"
+        candidatos.append((os.environ["RENDERFARM_MAESTRO"].strip(), "variable de entorno"))
     for arg in sys.argv[1:]:
         if not arg.startswith("-"):
-            return arg.strip(), "argumento"
+            candidatos.append((arg.strip(), "argumento"))
     ruta = os.path.join(BASE, "maestro.txt")
     if os.path.exists(ruta):
         with open(ruta, encoding="utf-8", errors="ignore") as f:
             for linea in f:
                 linea = linea.split("#")[0].strip()
                 if linea:
-                    return linea, "maestro.txt"
-    return "", ""
+                    candidatos.append((linea, "maestro.txt"))
+    return candidatos
 
 
 def ip_propia():
@@ -498,8 +504,7 @@ def buscar_por_escaneo():
 
 def buscar_maestro():
     while True:
-        configurado, origen = leer_config()
-        if configurado:
+        for configurado, origen in leer_config():
             url = resolver(configurado)
             if url and es_maestro(url):
                 log("[CONECTADO] maestro (%s): %s" % (origen, url))

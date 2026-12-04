@@ -86,7 +86,11 @@ VERSIONES Y MOTORES
 
 COMO ENCUENTRA EL MAESTRO EL AGENTE (automatico, sin configurar nada)
   1. Variable de entorno o argumento (solo para pruebas).
-  2. maestro.txt -> si el maestro arranco antes de copiar la carpeta.
+  2. maestro.txt -> IP o nombre escrito a mano. Admite VARIAS lineas:
+     se prueban todas en orden, asi sirve de respaldo si cambia la IP.
+     Ejemplo:
+         10.213.4.146
+         PC-DOCENTE
   3. maestro_cache.txt -> el ultimo maestro que funciono en ese PC.
   4. Broadcast UDP (puerto 8912).
   5. El PC docente de la sala por DNS (puesto 00, 01 y 02).
@@ -141,7 +145,13 @@ PROBLEMAS TIPICOS
 - Si el maestro dice "Presione una tecla para continuar" y se cierra:
   ejecuta DIAGNOSTICO.bat y envia el diagnostico.txt que genera.
 - "No encontre el maestro automaticamente": revisa firewall del maestro
-  (TCP 8000 y UDP 8912) o escribe la IP en maestro.txt.
+  (TCP 8000 y UDP 8912) o escribe la IP en maestro.txt (una o varias lineas).
+- Si el maestro cambio de IP (pasa cuando el router da IP automatica):
+  el agente busca en su propia subred y no cruza a otra. Pon la IP nueva
+  en maestro.txt de cada PC alumno, o pide IP fija/reserva DHCP en el
+  PC docente para que no vuelva a pasar.
+- Para ver que paso: agente.log y maestro.log (quedan en la carpeta, con
+  fecha y hora, aunque cierres la ventana).
 - "Falta version" en un equipo: no tiene esa version instalada; elige
   Auto o instala esa version.
 - Maya no encuentra texturas: la escena debe usar rutas accesibles; el

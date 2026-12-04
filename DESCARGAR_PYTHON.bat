@@ -135,7 +135,7 @@ rmdir /s /q "%TMPX%" >nul 2>&1
 if not defined ZIP_LOCAL del /f /q "%ZIP%" >nul 2>&1
 
 echo.
-echo Listo. Ya puedes usar INICIAR_MAESTRO.bat o INICIAR_AGENTE.bat.
+if /i not "%MODO%"=="/auto" echo Listo. Ya puedes usar INICIAR_MAESTRO.bat o INICIAR_AGENTE.bat.
 goto :ok
 
 :ok

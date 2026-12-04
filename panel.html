@@ -1415,6 +1415,18 @@ function pintarEquipos(d){
 function pausarNodo(h, p){ post('/nodo_pausa', {hostname:h, pausado:p}).then(refrescar); }
 
 /* ---------------- galeria ---------------- */
+var galPedido = '';
+function pedirFramesGaleria(id){
+  if(!id || galPedido === id) return;
+  galPedido = id;
+  fetch('/job_frames?job_id=' + encodeURIComponent(id)).then(function(r){
+    return r.ok ? r.json() : null;
+  }).then(function(j){
+    if(!j || S.galJob !== id) return;
+    S.galHist = j;
+    pintarGaleria(S.datos);
+  }).catch(function(){ galPedido = ''; });
+}
 function pintarGaleria(d){
   var trabajos = [];
   if(d.trabajo) trabajos.push({id:d.trabajo.id, nombre:d.trabajo.archivo + ' (en curso)'});
@@ -1429,7 +1441,8 @@ function pintarGaleria(d){
   var t = null;
   if(d.trabajo && d.trabajo.id === S.galJob) t = d.trabajo;
   else if(d.ultimo && d.ultimo.id === S.galJob) t = d.ultimo;
-  if(!t) return;
+  else if(S.galHist && S.galHist.id === S.galJob) t = S.galHist;
+  if(!t){ pedirFramesGaleria(S.galJob); return; }
   var listos = t.frames.filter(function(f){ return f[3] === 1; });
   var key = t.id + ':' + listos.length;
   if(key === S.galKey) return;
@@ -1437,11 +1450,11 @@ function pintarGaleria(d){
   $('gal_vacio').hidden = listos.length > 0;
   $('gal_grid').innerHTML = listos.map(function(f){
     return '<button class="thumb" onclick="abrirDrawer(\'' + t.id + '\',' + f[0] + ')">' +
-      '<img loading="lazy" src="/frame?job_id=' + encodeURIComponent(t.id) + '&frame=' + f[0] + '&v=' + Math.round(t.completados) + '" alt="Frame ' + f[0] + '">' +
+      '<img loading="lazy" src="/preview?job_id=' + encodeURIComponent(t.id) + '&frame=' + f[0] + '&v=' + Math.round(t.completados) + '" alt="Frame ' + f[0] + '">' +
       '<span>f ' + f[0] + '</span></button>';
   }).join('');
 }
-function cambiarGaleria(id){ S.galJob = id; S.galKey = ''; pintarGaleria(S.datos); }
+function cambiarGaleria(id){ S.galJob = id; S.galKey = ''; S.galHist = null; galPedido = ''; pintarGaleria(S.datos); }
 
 /* ---------------- drawer ---------------- */
 function abrirDrawer(jobId, frame){
@@ -1462,7 +1475,7 @@ function abrirDrawer(jobId, frame){
         '<div><span>Tamaño</span><span>' + fmtBytes(d.tamano) + '</span></div>';
       if(d.tamano){
         var img = $('dr_img');
-        img.src = '/frame?job_id=' + encodeURIComponent(jobId) + '&frame=' + frame + '&v=' + Date.now();
+        img.src = '/preview?job_id=' + encodeURIComponent(jobId) + '&frame=' + frame + '&v=' + Date.now();
         img.hidden = false;
         $('dr_open').hidden = false;
       } else { $('dr_open').hidden = true; }
@@ -1472,7 +1485,7 @@ function abrirDrawer(jobId, frame){
 }
 function cerrarDrawer(){ $('drawer').hidden = true; }
 function abrirFrameGrande(){
-  window.open('/frame?job_id=' + encodeURIComponent(S.drJob) + '&frame=' + S.drFrame + '&v=' + Date.now(), '_blank');
+  window.open('/preview?job_id=' + encodeURIComponent(S.drJob) + '&frame=' + S.drFrame + '&v=' + Date.now(), '_blank');
 }
 function reintentarFrame(){
   post('/reintentar', {job_id:S.drJob, frames:[S.drFrame]}).then(function(t){

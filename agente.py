@@ -292,10 +292,11 @@ def tam_carpeta(ruta):
     return total
 
 
-def carpeta_escena(nombre, tamano):
-    """Cache por archivo, no por trabajo: dos jobs de la misma escena la reusan."""
+def carpeta_escena(nombre, tamano, file_hash=""):
+    """Cache por archivo. Con hash no hay colisiones aunque pese lo mismo."""
     seguro = re.sub(r"[^A-Za-z0-9._-]", "_", nombre or "escena")
-    return os.path.join(CARPETA_CACHE, "%s_%d" % (seguro, tamano or 0))
+    clave = file_hash or str(tamano or 0)
+    return os.path.join(CARPETA_CACHE, "%s_%s" % (seguro, clave))
 
 
 def limpiar_cache(conservar=None):
@@ -624,8 +625,8 @@ def registrar(url_base, payload):
         return r.read().decode("utf-8", "ignore")
 
 
-def descargar_escena(url_base, job_id, nombre, tamano):
-    carpeta = carpeta_escena(nombre, tamano)
+def descargar_escena(url_base, job_id, nombre, tamano, file_hash=""):
+    carpeta = carpeta_escena(nombre, tamano, file_hash)
     os.makedirs(carpeta, exist_ok=True)
     destino = os.path.join(carpeta, nombre)
     if os.path.exists(destino) and tamano and os.path.getsize(destino) == tamano:
@@ -691,7 +692,7 @@ def renderizar(url_base, tarea, escena):
     software = tarea["software"]
     version = tarea.get("version", "auto")
     motor = tarea.get("motor", "auto")
-    formato = tarea.get("formato", "auto")
+    formato = (tarea.get("formato") or "auto").strip().lower()
     frame = tarea["frame"]
     timeout = int(tarea.get("timeout") or 900)
     if TIMEOUT_RENDER:
@@ -775,19 +776,170 @@ def renderizar(url_base, tarea, escena):
         raise
 
 
-def subir(url_base, ruta_img, tarea):
+PASES_PREVIEW = ("combined", "beauty", "rgb", "rgba", "final")
+
+
+def elegir_pase(nombres):
+    """De los pases de un EXR elige el que se ve: combined o beauty primero."""
+    limpios = [(n or "").strip() for n in nombres]
+    bajos = [n.lower() for n in limpios]
+    for objetivo in PASES_PREVIEW:
+        for n, b in zip(limpios, bajos):
+            if b == objetivo:
+                return n
+    for objetivo in PASES_PREVIEW:
+        for n, b in zip(limpios, bajos):
+            if objetivo in b:
+                return n
+    return limpios[0] if limpios else ""
+
+
+def _oiiotool():
+    for nombre in ("oiiotool", "oiiotool.exe"):
+        ruta = shutil.which(nombre)
+        if ruta:
+            return ruta
+    candidatos = glob.glob(r"C:\Program Files\Autodesk\Arnold\*\bin\oiiotool.exe")
+    candidatos += glob.glob("/opt/autodesk/arnold/*/bin/oiiotool")
+    return sorted(candidatos)[-1] if candidatos else None
+
+
+def _pases_exr(ruta, oiiotool):
+    """[(indice, nombre)] de las subimagenes del EXR."""
+    try:
+        r = subprocess.run([oiiotool, "--info", "-v", ruta],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=60, creationflags=SIN_VENTANA)
+        texto = r.stdout.decode("utf-8", "ignore")
+    except Exception:
+        return []
+    salida = []
+    for m in re.finditer(r"subimage\s+(\d+):.*?name=([A-Za-z0-9_.\-]+)", texto):
+        salida.append((int(m.group(1)), m.group(2)))
+    if not salida:
+        for i, m in enumerate(re.finditer(r"name=([A-Za-z0-9_.\-]+)", texto)):
+            salida.append((i, m.group(1)))
+    return salida
+
+
+def _preview_con_blender(ruta, destino, ancho=960):
+    blender = BLENDER_AUTO or (sorted(BLENDERS.values())[-1] if BLENDERS else None)
+    if not blender or not os.path.isfile(blender):
+        return None
+    script = (
+        "import bpy, os\n"
+        "ruta = os.environ['RF_EXR']; destino = os.environ['RF_JPG']\n"
+        "ancho = int(os.environ.get('RF_ANCHO', '960'))\n"
+        "img = bpy.data.images.load(ruta, check_existing=False)\n"
+        "slots = getattr(img, 'render_slots', None)\n"
+        "try:\n"
+        "    if slots is not None and len(slots):\n"
+        "        nombres = [s.name for s in slots]\n"
+        "        objetivos = ('combined', 'beauty', 'rgb', 'rgba', 'final')\n"
+        "        elegido = 0\n"
+        "        for obj in objetivos:\n"
+        "            hallado = [i for i, n in enumerate(nombres) if n.split('.')[0].strip().lower() == obj]\n"
+        "            if hallado:\n"
+        "                elegido = hallado[0]\n"
+        "                break\n"
+        "        slots.active_index = elegido\n"
+        "except Exception:\n"
+        "    pass\n"
+        "esc = bpy.context.scene\n"
+        "esc.render.image_settings.file_format = 'JPEG'\n"
+        "esc.render.image_settings.quality = 80\n"
+        "w, h = img.size\n"
+        "if w and w > ancho:\n"
+        "    img.scale(ancho, max(1, int(h * ancho / w)))\n"
+        "img.save_render(destino, scene=esc)\n"
+    )
+    entorno = dict(os.environ, RF_EXR=ruta, RF_JPG=destino, RF_ANCHO=str(ancho))
+    try:
+        r = subprocess.run([blender, "-b", "--factory-startup", "--python-expr", script],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           timeout=180, env=entorno, creationflags=SIN_VENTANA)
+    except Exception:
+        return None
+    if os.path.isfile(destino) and os.path.getsize(destino) > 0:
+        return destino
+    log("[AVISO] Blender no pudo hacer el preview (%s)" % r.stdout.decode("utf-8", "ignore")[-200:])
+    return None
+
+
+def generar_preview(ruta_img, destino, ancho=960):
+    """JPG liviano para el visor web. En EXR usa el pase combined/beauty."""
+    if not ruta_img or not ruta_img.lower().endswith((".exr", ".exr.gz")):
+        return None
+    if os.path.isfile(destino):
+        return destino
+    oiio = _oiiotool()
+    if oiio:
+        pases = _pases_exr(ruta_img, oiio)
+        nombre = elegir_pase([n for _, n in pases])
+        idx = next((i for i, n in pases if n == nombre), None)
+        cmd = [oiio, ruta_img]
+        if idx is not None:
+            cmd += ["--subimage", str(idx)]
+        cmd += ["--ch", "R,G,B", "--resize", "%dx0" % ancho,
+                "--colorconvert", "linear", "sRGB", "-o", destino]
+        try:
+            r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                               timeout=120, creationflags=SIN_VENTANA)
+            if os.path.isfile(destino) and os.path.getsize(destino) > 0:
+                log_info("preview generado con pase %s" % (nombre or "?"))
+                return destino
+            log("[AVISO] oiiotool fallo: %s" % r.stdout.decode("utf-8", "ignore")[-160:])
+        except Exception as e:
+            log("[AVISO] oiiotool no disponible: %s" % e)
+    return _preview_con_blender(ruta_img, destino, ancho)
+
+
+def subir_preview(url_base, ruta_jpg, tarea, intentos=2):
+    tam = os.path.getsize(ruta_jpg)
+    for i in range(1, intentos + 1):
+        try:
+            with open(ruta_jpg, "rb") as f:
+                req = urllib.request.Request(
+                    url_base + "/subir_preview", data=f, method="POST",
+                    headers={"Content-Type": "image/jpeg",
+                             "Content-Length": str(tam),
+                             "X-Job": tarea["job_id"],
+                             "X-Frame": str(tarea["frame"])})
+                with urllib.request.urlopen(req, timeout=120) as r:
+                    return r.read()
+        except Exception as e:
+            if i < intentos:
+                time.sleep(1)
+            else:
+                log("[AVISO] no pude subir el preview del frame %s: %s"
+                    % (tarea.get("frame"), e))
+    return None
+
+
+def subir(url_base, ruta_img, tarea, intentos=3):
+    """Un microcorte de LAN no debe costar un frame ya renderizado."""
     tam = os.path.getsize(ruta_img)
-    with open(ruta_img, "rb") as f:
-        req = urllib.request.Request(
-            url_base + "/subir_resultado", data=f, method="POST",
-            headers={"Content-Type": "application/octet-stream",
-                     "Content-Length": str(tam),
-                     "X-Job": tarea["job_id"],
-                     "X-Frame": str(tarea["frame"]),
-                     "X-Filename": os.path.basename(ruta_img),
-                     "X-Hostname": HOSTNAME})
-        with urllib.request.urlopen(req, timeout=300) as r:
-            return r.read()
+    ultimo = None
+    for i in range(1, intentos + 1):
+        try:
+            with open(ruta_img, "rb") as f:
+                req = urllib.request.Request(
+                    url_base + "/subir_resultado", data=f, method="POST",
+                    headers={"Content-Type": "application/octet-stream",
+                             "Content-Length": str(tam),
+                             "X-Job": tarea["job_id"],
+                             "X-Frame": str(tarea["frame"]),
+                             "X-Filename": os.path.basename(ruta_img),
+                             "X-Hostname": HOSTNAME})
+                with urllib.request.urlopen(req, timeout=300) as r:
+                    return r.read()
+        except Exception as e:
+            ultimo = e
+            if i < intentos:
+                log("[AVISO] fallo la subida del frame %s (%s). Reintento %d/%d"
+                    % (tarea.get("frame"), e, i, intentos - 1))
+                time.sleep(2)
+    raise ultimo
 
 
 def reportar_error(url_base, tarea, detalle):
@@ -873,6 +1025,20 @@ def main():
             motivo = tarea.get("motivo")
             if motivo in ("nodo_pausado", "en_pausa"):
                 time.sleep(3)
+            elif motivo == "preparando_software":
+                log("[ESPERA] preparando %s %s para este PC..." %
+                    (tarea.get("software", "blender"), tarea.get("version", "")))
+                try:
+                    exe = asegurar_blender(tarea.get("version"), url_base)
+                    BLENDERS[str(tarea.get("version"))] = exe
+                    payload["blenders"] = BLENDERS
+                    payload["blender_versions"] = sorted(BLENDERS)
+                    registrar(url_base, payload)
+                    ultimo_registro = time.time()
+                    log("[LISTO] %s disponible en este PC" % tarea.get("version"))
+                except Exception as e:
+                    log("[AVISO] no pude preparar %s: %s" % (tarea.get("version"), e))
+                    time.sleep(20)
             elif motivo in ("sin_version", "sin_blender", "sin_maya"):
                 log("[PAUSA] el maestro no me asignara frames: %s" % motivo)
                 time.sleep(15)
@@ -880,7 +1046,8 @@ def main():
                 time.sleep(2)
             continue
 
-        carpeta = carpeta_escena(tarea.get("nombre_archivo"), tarea.get("tamano"))
+        carpeta = carpeta_escena(tarea.get("nombre_archivo"), tarea.get("tamano"),
+                                 tarea.get("hash"))
         if carpeta != carpeta_actual:
             carpeta_actual = carpeta
             limpiar_cache(carpeta_actual)
@@ -892,9 +1059,15 @@ def main():
         tmp = None
         try:
             escena = descargar_escena(url_base, tarea["job_id"], tarea["nombre_archivo"],
-                                      tarea.get("tamano"))
+                                      tarea.get("tamano"), tarea.get("hash"))
             img, tmp = renderizar(url_base, tarea, escena)
             subir(url_base, img, tarea)
+            try:
+                jpg = os.path.join(tmp or CARPETA_CACHE, "preview_%04d.jpg" % int(frame))
+                if generar_preview(img, jpg):
+                    subir_preview(url_base, jpg, tarea)
+            except Exception as e:
+                log("[AVISO] sin preview del frame %s: %s" % (frame, e))
             log("[LISTO] frame %s en %.1f s - %s" % (frame, time.time() - inicio,
                                                      os.path.basename(img)))
         except Cancelado:

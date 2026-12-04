@@ -4,6 +4,7 @@ RenderFarm Local - MAESTRO
 Cola de trabajos, panel web, mapa visual de sala, reparto de frames y galeria.
 Solo libreria estandar de Python (funciona con Python Embeddable).
 """
+import hashlib
 import json
 import mimetypes
 import os
@@ -491,6 +492,21 @@ def resumen_nodos():
 
 
 # ---------------------------------------------------------------- trabajos
+def hash_archivo(ruta):
+    """Huella corta del archivo: evita reusar cache de una escena distinta igual de grande."""
+    h = hashlib.sha256()
+    try:
+        with open(ruta, "rb") as f:
+            while True:
+                bloque = f.read(1048576)
+                if not bloque:
+                    break
+                h.update(bloque)
+    except OSError:
+        return ""
+    return h.hexdigest()[:16]
+
+
 def crear_job(datos):
     ruta = (datos.get("archivo") or "").strip().strip('"')
     if not os.path.isfile(ruta):
@@ -525,6 +541,7 @@ def crear_job(datos):
         "formato": datos.get("formato", "auto"),
         "timeout": timeout,
         "carpeta_salida": carpeta,
+        "hash": hash_archivo(ruta),
         "inicio": inicio,
         "fin": fin,
         "creado_ts": time.time(),
@@ -613,16 +630,19 @@ def asignar(hostname):
             if sw == "blender" and ver not in ("auto", "", None):
                 plat = nodo.get("plataforma") or "windows"
                 st = estado_software(ver, plat)
-                if st["estado"] in ("listo", "descargando"):
-                    exe = "__descargar__"
-                else:
+                if st["estado"] == "error":
+                    return {"estado": "esperar", "motivo": "sin_version",
+                            "version": ver, "detalle": st.get("detalle", "")}
+                if st["estado"] != "listo":
                     try:
                         preparar_software(ver, plat)
-                        exe = "__descargar__"
                     except Exception:
-                        exe = None
-            if not exe:
-                return {"estado": "esperar", "motivo": "sin_version"}
+                        pass
+                # No se asigna frame hasta que el PC tenga esa version: si no,
+                # el timeout del frame corre mientras el agente baja 400 MB.
+                return {"estado": "esperar", "motivo": "preparando_software",
+                        "software": sw, "version": ver}
+            return {"estado": "esperar", "motivo": "sin_version"}
 
         timeout = trabajo.get("timeout", 900)
         for num, info in trabajo["frames"].items():
@@ -654,6 +674,7 @@ def asignar(hostname):
                     "formato": trabajo.get("formato", "auto"),
                     "nombre_archivo": os.path.basename(trabajo["archivo"]),
                     "tamano": os.path.getsize(trabajo["archivo"]),
+                    "hash": trabajo.get("hash", ""),
                     "frame": num,
                     "timeout": timeout,
                 }
@@ -775,6 +796,17 @@ class Handler(BaseHTTPRequestHandler):
                 pass
             return
 
+        if u.path == "/job_frames":
+            jid = q.get("job_id", [""])[0]
+            with lock:
+                j, _donde = buscar_job(jid)
+                r = resumen_de(j)
+            if not r:
+                self._texto("Sin trabajo", 404)
+                return
+            self._json(r)
+            return
+
         if u.path == "/estado":
             with lock:
                 r = resumen_de(trabajo)
@@ -880,6 +912,38 @@ class Handler(BaseHTTPRequestHandler):
                 "archivo": info.get("archivo") or "",
                 "tamano": os.path.getsize(ruta) if ruta and os.path.isfile(ruta) else 0,
             })
+            return
+
+        if u.path == "/preview":
+            jid = q.get("job_id", [""])[0]
+            try:
+                num = int(q.get("frame", ["0"])[0])
+            except ValueError:
+                num = 0
+            with lock:
+                j, _ = buscar_job(jid)
+                info = j["frames"].get(num) if j else None
+                carpeta = j["carpeta_salida"] if j else ""
+            if not info:
+                self._texto("Sin frame", 404)
+                return
+            jpg = os.path.join(carpeta, "_previews", "frame_%04d.jpg" % num)
+            original = os.path.join(carpeta, info.get("archivo", "")) if info.get("archivo") else ""
+            if os.path.isfile(jpg):
+                ruta = jpg
+            elif original and os.path.isfile(original) and original.lower().endswith((".png", ".jpg", ".jpeg", ".webp")):
+                ruta = original
+            else:
+                self._texto("Sin preview", 404)
+                return
+            tipo = mimetypes.guess_type(ruta)[0] or "image/jpeg"
+            try:
+                with open(ruta, "rb") as f:
+                    datos = f.read()
+            except OSError:
+                self._texto("No se pudo leer", 500)
+                return
+            self._enviar(datos, tipo)
             return
 
         if u.path == "/frame":
@@ -1165,6 +1229,48 @@ class Handler(BaseHTTPRequestHandler):
                     guardar_estado()
                     log_evento("ok", "Frame %s listo en %s - %s (%d KB)" %
                                (frame, host, nombre, recibido // 1024))
+            self._texto("OK")
+            return
+
+        if u.path == "/subir_preview":
+            try:
+                frame = int(self.headers.get("X-Frame", "0"))
+            except ValueError:
+                frame = 0
+            jid = self.headers.get("X-Job", "")
+            with lock:
+                j, _ = buscar_job(jid)
+                carpeta = j["carpeta_salida"] if j else None
+            if not j or not carpeta:
+                self._cuerpo(largo)
+                self._texto("Trabajo no encontrado", 404)
+                return
+            destino_dir = os.path.join(carpeta, "_previews")
+            os.makedirs(destino_dir, exist_ok=True)
+            destino = os.path.join(destino_dir, "frame_%04d.jpg" % frame)
+            parcial = destino + ".part"
+            recibido = 0
+            try:
+                self.connection.settimeout(120)
+                with open(parcial, "wb") as f:
+                    restante = largo
+                    while restante > 0:
+                        bloque = self.rfile.read(min(262144, restante))
+                        if not bloque:
+                            break
+                        f.write(bloque)
+                        recibido += len(bloque)
+                        restante -= len(bloque)
+                if recibido != largo:
+                    raise OSError("Se recibieron %d de %d bytes" % (recibido, largo))
+                os.replace(parcial, destino)
+            except OSError as e:
+                try:
+                    os.remove(parcial)
+                except OSError:
+                    pass
+                self._texto("Error al escribir: %s" % e, 500)
+                return
             self._texto("OK")
             return
 

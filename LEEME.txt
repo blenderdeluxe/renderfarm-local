@@ -41,6 +41,9 @@ QUE HACE EL PANEL
   Cola       agregar trabajos, reordenar, poner primero, quitar, historial
   Equipos    estado, versiones instaladas, aporte de cada PC, pausar/reanudar
   Galeria    miniaturas de los frames; clic abre el inspector
+             si el render es EXR, el agente sube un JPG liviano del
+             pase combined (o beauty) y la galeria muestra eso.
+             Se pueden abrir tambien trabajos viejos del historial.
 
   Inspector de frame: vista previa, equipo, duracion, tamano, error de
   Blender/Maya y boton para reintentar ese frame.

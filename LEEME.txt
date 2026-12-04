@@ -120,6 +120,19 @@ USO
    version, motor, formato, rango y timeout. "Agregar a la cola".
 4. Sigue el progreso en Monitor y revisa resultados en Galeria.
 
+EXTRA DEL PANEL
+  - Frames: Todos, Prueba (inicio, medio y fin) o Uno cada N.
+    Sirve para revisar la escena antes de lanzar 200 frames.
+  - Escena elegida: el panel lee inicio, fin, fps y camara del .blend
+    o .ma y rellena el rango solo. Si el .blend tiene texturas sin
+    empaquetar, avisa en rojo antes de encolar. En .mb hace falta
+    mayapy en el PC maestro; si no esta, se llena a mano.
+  - Monitor: boton "Editar fin" para alargar o recortar el trabajo
+    sin volver a encolarlo (si ya habia terminado, se reactiva).
+  - Galeria: "Reproducir" abre el flipbook con play, slider y fps.
+    Los EXR se ven porque el agente sube un JPG del pase combined.
+  - El render corre con prioridad baja: el PC queda usable.
+
 SIN VENTANA NEGRA (opcional)
   INICIAR_MAESTRO_SILENCIOSO.vbs y INICIAR_AGENTE_SILENCIOSO.vbs arrancan
   lo mismo sin consola visible. CREAR_ACCESOS_DIRECTOS.bat crea en el

@@ -102,12 +102,12 @@ COMO ENCUENTRA EL MAESTRO EL AGENTE (automatico, sin configurar nada)
 
 
 USO
-0. Primera vez en cada PC: doble clic en DESCARGAR_PYTHON.bat
-   - Usa el zip que ya viene en esta carpeta (python-3.15.2-embed-amd64.zip):
-     no necesita Internet, solo lo descomprime en python y verifica que arranque.
-   - No pide permisos de administrador ni instala nada en el sistema.
-   - Si ya existe python\python.exe y funciona, no hace nada.
-   - Si borras el zip, intenta bajarlo de python.org (ahi si necesita Internet).
+0. Primera vez en cada PC: nada especial.
+   - Al hacer doble clic en INICIAR_MAESTRO.bat o INICIAR_AGENTE.bat, si
+     falta Python lo prepara solo con el zip incluido (python-3.15.2-embed-
+     amd64.zip). No necesita Internet ni permisos de administrador.
+   - Las veces siguientes arranca directo, sin repetir la instalacion.
+   - DESCARGAR_PYTHON.bat queda solo para preparar Python sin arrancar nada.
 1. En tu PC: doble clic en INICIAR_MAESTRO.bat
    - Si Windows pregunta por el firewall: RED PRIVADA y Permitir.
    - Se abre el panel (modo aplicacion) en http://localhost:8000

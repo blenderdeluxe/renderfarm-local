@@ -4,11 +4,13 @@ RenderFarm Local - MAESTRO
 Cola de trabajos, panel web, mapa visual de sala, reparto de frames y galeria.
 Solo libreria estandar de Python (funciona con Python Embeddable).
 """
+import glob
 import hashlib
 import json
 import mimetypes
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -507,6 +509,157 @@ def hash_archivo(ruta):
     return h.hexdigest()[:16]
 
 
+FPS_MAYA = {"game": 15, "film": 24, "pal": 25, "ntsc": 30,
+            "show": 48, "palf": 50, "ntscf": 60}
+
+
+def frames_del_rango(inicio, fin, datos):
+    """Todos los frames, una muestra de 3 (prueba) o uno cada N (paso)."""
+    prueba = str(datos.get("prueba") or "").strip().lower() in ("1", "true", "si", "sí", "on")
+    try:
+        paso = max(1, int(datos.get("paso") or 1))
+    except (TypeError, ValueError):
+        paso = 1
+    if prueba:
+        return sorted({inicio, (inicio + fin) // 2, fin})
+    if paso > 1:
+        return list(range(inicio, fin + 1, paso))
+    return list(range(inicio, fin + 1))
+
+
+def _blender_instalado():
+    for nombre in ("blender", "blender.exe"):
+        ruta = shutil.which(nombre)
+        if ruta:
+            return ruta
+    patrones = [r"C:\Program Files\Blender Foundation\Blender*\blender.exe",
+                "/usr/bin/blender", "/usr/local/bin/blender", "/snap/bin/blender",
+                os.path.expanduser("~/Descargas/blender-*/blender"),
+                os.path.expanduser("~/blender*/blender")]
+    for patron in patrones:
+        hallados = sorted(glob.glob(patron))
+        if hallados:
+            return hallados[-1]
+    return None
+
+
+def _mayapy():
+    for nombre in ("mayapy", "mayapy.exe"):
+        ruta = shutil.which(nombre)
+        if ruta:
+            return ruta
+    for patron in (r"C:\Program Files\Autodesk\Maya*\bin\mayapy.exe",
+                   "/usr/autodesk/maya*/bin/mayapy"):
+        hallados = sorted(glob.glob(patron))
+        if hallados:
+            return hallados[-1]
+    return None
+
+
+def metadatos_ma(ruta):
+    inicio = fin = None
+    fps = 24.0
+    try:
+        with open(ruta, "r", encoding="utf-8", errors="ignore") as f:
+            for i, linea in enumerate(f):
+                if i > 600:
+                    break
+                if "currentUnit" in linea and "-t " in linea:
+                    m = re.search(r"-t\s+(\w+)", linea)
+                    if m:
+                        val = m.group(1)
+                        if val in FPS_MAYA:
+                            fps = float(FPS_MAYA[val])
+                        elif val.endswith("fps") and val[:-3].isdigit():
+                            fps = float(val[:-3])
+                if "playbackOptions" in linea:
+                    m1 = re.search(r"-min\s+(-?\d+)", linea)
+                    m2 = re.search(r"-max\s+(-?\d+)", linea)
+                    if m1:
+                        inicio = int(m1.group(1))
+                    if m2:
+                        fin = int(m2.group(1))
+    except OSError:
+        pass
+    return {"inicio": inicio, "fin": fin, "fps": fps, "sin_empaquetar": None, "origen": "ma"}
+
+
+def metadatos_blend(ruta):
+    blender = _blender_instalado()
+    if not blender:
+        return {"inicio": None, "fin": None, "fps": None,
+                "sin_empaquetar": None, "origen": "blend (sin Blender en el maestro)"}
+    expr = (
+        "import bpy, json;"
+        "s = bpy.context.scene;"
+        "sin = any((not i.packed_file) and i.source == 'FILE' for i in bpy.data.images);"
+        "print('RFMETA' + json.dumps({'inicio': s.frame_start, 'fin': s.frame_end,"
+        "'fps': round(s.render.fps / (s.render.fps_base or 1), 3),"
+        "'sin_empaquetar': bool(sin),"
+        "'camara': s.camera.name if s.camera else ''}))"
+    )
+    try:
+        r = subprocess.run([blender, "-b", ruta, "--factory-startup", "--python-expr", expr],
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    except Exception as e:
+        return {"inicio": None, "fin": None, "fps": None,
+                "sin_empaquetar": None, "origen": "blend (%s)" % e}
+    texto = r.stdout.decode("utf-8", "ignore")
+    for linea in texto.splitlines():
+        if linea.strip().startswith("RFMETA"):
+            try:
+                d = json.loads(linea.strip()[6:])
+                d["origen"] = "blend"
+                return d
+            except ValueError:
+                pass
+    return {"inicio": None, "fin": None, "fps": None,
+            "sin_empaquetar": None, "origen": "blend (sin respuesta)"}
+
+
+def metadatos_mb(ruta):
+    mayapy = _mayapy()
+    if not mayapy:
+        return {"inicio": None, "fin": None, "fps": None,
+                "sin_empaquetar": None, "origen": "mb (sin mayapy en el maestro)"}
+    codigo = (
+        "import maya.standalone, maya.cmds as cmds, json\n"
+        "maya.standalone.initialize(name='python')\n"
+        "cmds.file(r'%s', open=True, force=True)\n"
+        "ini = cmds.playbackOptions(q=True, minTime=True)\n"
+        "fin = cmds.playbackOptions(q=True, maxTime=True)\n"
+        "fps = cmds.currentUnit(q=True, time=True)\n"
+        "print('RFMETA' + json.dumps({'inicio': int(ini), 'fin': int(fin), 'fps': fps}))\n"
+    ) % ruta.replace("\\", "\\\\")
+    try:
+        r = subprocess.run([mayapy, "-c", codigo], stdout=subprocess.PIPE,
+                           stderr=subprocess.STDOUT, timeout=180)
+        texto = r.stdout.decode("utf-8", "ignore")
+        for linea in texto.splitlines():
+            if linea.strip().startswith("RFMETA"):
+                d = json.loads(linea.strip()[6:])
+                d["origen"] = "mb"
+                d["sin_empaquetar"] = None
+                return d
+    except Exception as e:
+        return {"inicio": None, "fin": None, "fps": None,
+                "sin_empaquetar": None, "origen": "mb (%s)" % e}
+    return {"inicio": None, "fin": None, "fps": None,
+            "sin_empaquetar": None, "origen": "mb (sin respuesta)"}
+
+
+def leer_metadatos(ruta):
+    ext = os.path.splitext(ruta)[1].lower()
+    if ext == ".ma":
+        return metadatos_ma(ruta)
+    if ext == ".blend":
+        return metadatos_blend(ruta)
+    if ext == ".mb":
+        return metadatos_mb(ruta)
+    return {"inicio": None, "fin": None, "fps": None,
+            "sin_empaquetar": None, "origen": "formato no soportado"}
+
+
 def crear_job(datos):
     ruta = (datos.get("archivo") or "").strip().strip('"')
     if not os.path.isfile(ruta):
@@ -547,9 +700,11 @@ def crear_job(datos):
         "creado_ts": time.time(),
         "iniciado_ts": 0,
         "cancelado": False,
+        "paso": max(1, int(datos.get("paso") or 1)),
+        "prueba": bool(datos.get("prueba")),
         "frames": {n: {"estado": "pendiente", "nodo": None, "inicio_ts": 0,
                        "fin_ts": 0, "intentos": 0, "detalle": "", "archivo": ""}
-                   for n in range(inicio, fin + 1)},
+                   for n in frames_del_rango(inicio, fin, datos)},
     }
 
 
@@ -794,6 +949,18 @@ class Handler(BaseHTTPRequestHandler):
                         self.wfile.write(trozo)
             except (BrokenPipeError, ConnectionResetError):
                 pass
+            return
+
+        if u.path == "/metadatos":
+            ruta = (q.get("archivo", [""])[0] or "").strip().strip('"')
+            if not os.path.isfile(ruta):
+                self._json({"error": "no existe", "inicio": None, "fin": None, "fps": None})
+                return
+            try:
+                d = leer_metadatos(ruta)
+            except Exception as e:
+                d = {"error": str(e), "inicio": None, "fin": None, "fps": None}
+            self._json(d)
             return
 
         if u.path == "/job_frames":
@@ -1102,6 +1269,54 @@ class Handler(BaseHTTPRequestHandler):
             if eliminado:
                 log_evento("warn", "Quitado de la cola: %s" % os.path.basename(eliminado["archivo"]))
             self._texto("Eliminado de la cola." if eliminado else "No estaba en la cola.")
+            return
+
+        if u.path == "/editar_rango":
+            try:
+                datos = json.loads(self._cuerpo(largo).decode("utf-8"))
+                nuevo_fin = int(datos.get("fin"))
+            except (ValueError, UnicodeDecodeError):
+                self._texto("Fin invalido", 400)
+                return
+            jid = datos.get("job_id", "")
+            with lock:
+                j, donde = buscar_job(jid)
+                if not j:
+                    self._texto("Trabajo no encontrado", 404)
+                    return
+                if nuevo_fin < j["inicio"] or nuevo_fin - j["inicio"] > 20000:
+                    self._texto("Rango invalido", 400)
+                    return
+                fin_anterior = j["fin"]
+                if nuevo_fin > fin_anterior:
+                    for n in range(fin_anterior + 1, nuevo_fin + 1):
+                        j["frames"].setdefault(n, {"estado": "pendiente", "nodo": None,
+                                                   "inicio_ts": 0, "fin_ts": 0,
+                                                   "intentos": 0, "detalle": "", "archivo": ""})
+                    j["fin"] = nuevo_fin
+                    if donde in ("ultimo", "historial"):
+                        historial[:] = [x for x in historial if x["id"] != jid]
+                        j["cancelado"] = False
+                        if trabajo is None:
+                            trabajo = j
+                            ultimo = None
+                        else:
+                            cola.insert(0, j)
+                    log_evento("info", "Rango de %s ampliado a %d-%d" %
+                               (os.path.basename(j["archivo"]), j["inicio"], nuevo_fin))
+                elif nuevo_fin < fin_anterior:
+                    for n in list(j["frames"].keys()):
+                        if n > nuevo_fin and j["frames"][n]["estado"] != "completado":
+                            del j["frames"][n]
+                    j["fin"] = nuevo_fin
+                    log_evento("info", "Rango de %s recortado a %d-%d" %
+                               (os.path.basename(j["archivo"]), j["inicio"], nuevo_fin))
+                else:
+                    self._texto("Sin cambios")
+                    return
+                guardar_estado()
+            self._json({"ok": True, "inicio": j["inicio"], "fin": j["fin"],
+                        "total": len(j["frames"])})
             return
 
         if u.path == "/cancelar_trabajo":

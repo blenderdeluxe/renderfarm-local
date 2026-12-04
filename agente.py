@@ -29,6 +29,8 @@ PUERTO_UDP_AGENTE = 8913   # avisos directos del maestro (cruzan subred)
 MAESTRO_ANUNCIADO = {"url": None, "ts": 0}
 ES_WINDOWS = os.name == "nt"
 SIN_VENTANA = 0x08000000 if ES_WINDOWS else 0
+PRIORIDAD_BAJA = 0x00004000 if ES_WINDOWS else 0   # BELOW_NORMAL_PRIORITY_CLASS
+FLAGS_RENDER = SIN_VENTANA | PRIORIDAD_BAJA
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 LOG_ARCHIVO = os.path.join(BASE, "agente.log")
@@ -738,7 +740,7 @@ def renderizar(url_base, tarea, escena):
 
         antes = set(glob.glob(os.path.join(salida, "**", "*"), recursive=True))
         proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                creationflags=SIN_VENTANA)
+                                creationflags=FLAGS_RENDER)
         ref = {"proc": proc, "cancelado": False}
         stop = threading.Event()
         hilo = threading.Thread(target=vigilar, args=(url_base, tarea["job_id"], ref, stop),

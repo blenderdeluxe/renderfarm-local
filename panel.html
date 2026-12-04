@@ -362,7 +362,7 @@
         <div class="card-body" id="j_body">
           <div class="empty" id="j_vacio">Sin trabajos. Agrega una escena desde la pestaña Cola.</div>
           <div id="j_prog" hidden>
-            <div class="job-head"><strong id="j_nombre">—</strong><span class="muted small" id="j_rango"></span></div>
+            <div class="job-head"><strong id="j_nombre">—</strong><span class="muted small" id="j_rango"></span><button class="btn" style="margin-left:10px;padding:2px 8px;font-size:12px" onclick="editarFin()">Editar fin</button></div>
             <div class="bar"><div id="j_bar"></div></div>
             <div class="job-meta"><span id="j_pct" aria-live="polite">0%</span><span id="j_detalle"></span></div>
             <div class="strip" id="strip"></div>
@@ -524,6 +524,14 @@
           <div class="grid-4">
             <div class="field"><label for="f_inicio">Desde frame</label><input id="f_inicio" type="number" value="1" min="0"></div>
             <div class="field"><label for="f_fin">Hasta frame</label><input id="f_fin" type="number" value="10" min="0"></div>
+            <div class="field"><label for="f_muestreo">Frames</label>
+              <select id="f_muestreo" onchange="$('f_paso_wrap').hidden = (this.value !== 'paso');">
+                <option value="todos">Todos</option>
+                <option value="prueba">Prueba: inicio, medio y fin</option>
+                <option value="paso">Uno cada N</option>
+              </select>
+            </div>
+            <div class="field" id="f_paso_wrap" hidden><label for="f_paso">Cada</label><input id="f_paso" type="number" value="5" min="1"></div>
             <div class="field"><label for="f_timeout">Timeout por frame (s)</label><input id="f_timeout" type="number" value="900" min="30"></div>
             <div class="field" style="display:flex;align-items:flex-end">
               <button class="btn btn-primary" style="width:100%" id="f_enviar" onclick="encolar()">Agregar a la cola</button>
@@ -564,10 +572,23 @@
         <div class="card-head">
           <h2>Resultados</h2>
           <select id="gal_sel" style="width:auto;min-width:220px" onchange="cambiarGaleria(this.value)"></select>
+          <button class="btn" style="margin-left:8px" onclick="flipAbrir()">▶ Reproducir</button>
         </div>
         <div class="card-body">
           <div class="gal" id="gal_grid"></div>
           <div class="empty" id="gal_vacio">Todavía no hay frames terminados en este trabajo.</div>
+          <div id="flip" hidden style="margin-top:16px;border-top:1px solid var(--line, #2a2a2a);padding-top:12px">
+            <img id="flip_img" alt="Flipbook" style="max-width:100%;max-height:62vh;display:block;margin:0 auto;border-radius:8px">
+            <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:10px">
+              <button class="btn btn-primary" id="flip_btn" onclick="flipToggle()">▶ Reproducir</button>
+              <input type="range" id="flip_slider" min="0" max="0" value="0" style="flex:1;min-width:140px" oninput="flipMostrar(+this.value)">
+              <select id="flip_fps" style="width:auto" onchange="if(flip.timer){flipReproducir();}">
+                <option>12</option><option>15</option><option selected>24</option><option>25</option><option>30</option><option>60</option>
+              </select>
+              <label class="muted small"><input type="checkbox" id="flip_loop" checked> loop</label>
+              <span class="muted small" id="flip_info"></span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
@@ -1357,6 +1378,19 @@ function validarRuta(){
       h.className = 'hint ok';
       if(d.tipo === 'ma' || d.tipo === 'mb'){ $('f_software').value = 'maya'; cambiarSoftware(); }
       else if(d.tipo === 'blend'){ $('f_software').value = 'blender'; cambiarSoftware(); }
+      fetch('/metadatos?archivo=' + encodeURIComponent(v)).then(function(r){ return r.json(); }).then(function(m){
+        if(!m || m.inicio == null || m.fin == null) return;
+        if(!S.rangoTocado){
+          $('f_inicio').value = m.inicio;
+          $('f_fin').value = m.fin;
+        }
+        h.textContent += ' · ' + (m.fps ? m.fps + ' fps · ' : '') + 'frames ' + m.inicio + '–' + m.fin;
+        if(m.camara) h.textContent += ' · cam ' + m.camara;
+        if(m.sin_empaquetar){
+          h.className = 'hint err';
+          h.textContent += ' · OJO: texturas sin empaquetar';
+        }
+      }).catch(function(){});
     } else {
       h.textContent = 'No existe esa ruta en este PC.'; h.className = 'hint err';
     }
@@ -1372,7 +1406,9 @@ function encolar(){
     formato: $('f_formato').value,
     inicio: parseInt($('f_inicio').value,10),
     fin: parseInt($('f_fin').value,10),
-    timeout: parseInt($('f_timeout').value,10) || 900
+    timeout: parseInt($('f_timeout').value,10) || 900,
+    prueba: $('f_muestreo').value === 'prueba',
+    paso: $('f_muestreo').value === 'paso' ? (parseInt($('f_paso').value,10) || 1) : 1
   };
   if(!payload.archivo){ aviso('Escribe o busca la escena','err'); return; }
   if(isNaN(payload.inicio) || isNaN(payload.fin) || payload.fin < payload.inicio){ aviso('Rango de frames inválido','err'); return; }
@@ -1455,6 +1491,65 @@ function pintarGaleria(d){
   }).join('');
 }
 function cambiarGaleria(id){ S.galJob = id; S.galKey = ''; S.galHist = null; galPedido = ''; pintarGaleria(S.datos); }
+
+/* ---------------- editar rango ---------------- */
+function editarFin(){
+  var t = S.datos && (S.datos.trabajo || S.datos.ultimo);
+  if(!t){ aviso('No hay trabajo activo','err'); return; }
+  var v = prompt('Nuevo frame final (rango actual ' + t.rango[0] + '–' + t.rango[1] + '):', t.rango[1]);
+  if(v === null) return;
+  var n = parseInt(v, 10);
+  if(isNaN(n)){ aviso('Numero invalido','err'); return; }
+  fetch('/editar_rango', {method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({job_id: t.id, fin: n})})
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      if(!d || !d.ok){ aviso('No se pudo editar el rango','err'); return; }
+      aviso('Rango actualizado: ' + d.inicio + '–' + d.fin + ' (' + d.total + ' frames)','ok');
+      refrescar();
+    })
+    .catch(function(){ aviso('No se pudo editar el rango','err'); });
+}
+
+/* ---------------- flipbook ---------------- */
+var flip = {job:'', frames:[], idx:0, timer:null};
+function flipListosGaleria(){
+  var t = null;
+  if(S.datos.trabajo && S.datos.trabajo.id === S.galJob) t = S.datos.trabajo;
+  else if(S.datos.ultimo && S.datos.ultimo.id === S.galJob) t = S.datos.ultimo;
+  else if(S.galHist && S.galHist.id === S.galJob) t = S.galHist;
+  if(!t) return {job:'', frames:[]};
+  return {job: t.id, frames: t.frames.filter(function(f){ return f[3] === 1; }).map(function(f){ return f[0]; })};
+}
+function flipUrl(n){ return '/preview?job_id=' + encodeURIComponent(flip.job) + '&frame=' + n + '&v=1'; }
+function flipAbrir(){
+  var d = flipListosGaleria();
+  if(!d.frames.length){ aviso('No hay frames terminados en este trabajo','err'); return; }
+  flip.job = d.job; flip.frames = d.frames; flip.idx = 0;
+  d.frames.forEach(function(n){ var i = new Image(); i.src = flipUrl(n); });
+  $('flip').hidden = false;
+  var s = $('flip_slider'); s.min = 0; s.max = d.frames.length - 1; s.value = 0;
+  flipMostrar(0);
+  flipReproducir();
+}
+function flipMostrar(i){
+  if(!flip.frames.length) return;
+  flip.idx = (i + flip.frames.length) % flip.frames.length;
+  $('flip_img').src = flipUrl(flip.frames[flip.idx]);
+  $('flip_slider').value = flip.idx;
+  $('flip_info').textContent = 'frame ' + flip.frames[flip.idx] + ' · ' + (flip.idx + 1) + '/' + flip.frames.length;
+}
+function flipReproducir(){
+  var fps = parseInt($('flip_fps').value, 10) || 24;
+  clearInterval(flip.timer);
+  flip.timer = setInterval(function(){
+    if(flip.idx >= flip.frames.length - 1 && !$('flip_loop').checked){ flipParar(); return; }
+    flipMostrar(flip.idx + 1);
+  }, 1000 / fps);
+  $('flip_btn').textContent = '⏸ Pausa';
+}
+function flipParar(){ clearInterval(flip.timer); flip.timer = null; $('flip_btn').textContent = '▶ Reproducir'; }
+function flipToggle(){ flip.timer ? flipParar() : flipReproducir(); }
 
 /* ---------------- drawer ---------------- */
 function abrirDrawer(jobId, frame){
@@ -1596,6 +1691,9 @@ function elegirArchivo(ruta){
 
 /* ---------------- arranque ---------------- */
 $('f_archivo').addEventListener('blur', validarRuta);
+['f_inicio','f_fin'].forEach(function(id){
+  $(id).addEventListener('input', function(){ S.rangoTocado = true; });
+});
 $('f_archivo').addEventListener('keydown', function(e){ if(e.key === 'Enter') encolar(); });
 if(localStorage.getItem('rf_sonido') === '1'){ S.sonido = true; $('btn_sonido').textContent = 'Sonido: on'; }
 cambiarSoftware();

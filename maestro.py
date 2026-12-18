@@ -42,6 +42,22 @@ nodos = {}
 eventos = []
 pausado = False     # pausa global: no se asignan frames nuevos
 
+# Reintentos tipo Flamenco: un frame no muere al primer fallo y un PC que falla
+# repetido en un trabajo se aparta de ESE trabajo sin salir de la granja.
+def _entero_env(nombre, defecto, minimo=1):
+    raw = os.environ.get(nombre)
+    if not raw:
+        return defecto
+    try:
+        return max(minimo, int(raw))
+    except ValueError:
+        return defecto
+
+
+SOFTFAIL_MAX = _entero_env("RENDERFARM_SOFTFAIL_MAX", 3, 2)      # PCs distintos que deben fallar un frame
+BLOCKLIST_THRESHOLD = _entero_env("RENDERFARM_BLOCKLIST", 3, 1)  # fallas de un PC en un trabajo para bloqueado
+TOTAL_FALLOS_MAX = SOFTFAIL_MAX + 1                              # tope duro de intentos por frame
+
 MAPA_DEFECTO = {
     "nombre": "Sala de Clases",
     "filas": 5,
@@ -309,6 +325,14 @@ def guardar_estado():
             pass
 
 
+def _normalizar_job(j):
+    """Campos nuevos en trabajos guardados por versiones anteriores."""
+    j.setdefault("bloqueados", {})
+    for f in j["frames"].values():
+        f.setdefault("fallos", [])
+        f.setdefault("intentos", 0)
+
+
 def cargar_estado():
     global trabajo, ultimo, cola, historial, nodos, pausado
     if not os.path.exists(ARCHIVO_ESTADO):
@@ -322,6 +346,7 @@ def cargar_estado():
         j = d.get(clave)
         if j:
             j["frames"] = {int(k): v for k, v in j["frames"].items()}
+            _normalizar_job(j)
             if clave == "trabajo":
                 for v in j["frames"].values():
                     if v["estado"] == "en_proceso":
@@ -332,9 +357,11 @@ def cargar_estado():
     cola = d.get("cola", [])
     for j in cola:
         j["frames"] = {int(k): v for k, v in j["frames"].items()}
+        _normalizar_job(j)
     historial = d.get("historial", [])
     for j in historial:
         j["frames"] = {int(k): v for k, v in j["frames"].items()}
+        _normalizar_job(j)
     nodos = d.get("nodos", {})
     pausado = bool(d.get("pausado"))
 
@@ -393,8 +420,9 @@ def resumen_de(j):
         "transcurrido": round(transcurrido),
         "velocidad": round(velocidad, 1),
         "spark": [s for s in segundos][-200:],
+        "bloqueados": sorted((j.get("bloqueados") or {}).keys()),
         "frames": [[n, CODIGOS.get(f["estado"], "pend"), f.get("nodo") or "",
-                    1 if f.get("archivo") else 0]
+                    1 if f.get("archivo") else 0, f.get("intentos", 0)]
                    for n, f in sorted(frames.items())],
     }
 
@@ -706,10 +734,96 @@ def crear_job(datos):
         "cancelado": False,
         "paso": max(1, int(datos.get("paso") or 1)),
         "prueba": bool(datos.get("prueba")),
+        "bloqueados": {},
         "frames": {n: {"estado": "pendiente", "nodo": None, "inicio_ts": 0,
-                       "fin_ts": 0, "intentos": 0, "detalle": "", "archivo": ""}
+                       "fin_ts": 0, "intentos": 0, "detalle": "", "archivo": "",
+                       "fallos": []}
                    for n in frames_del_rango(inicio, fin, datos)},
     }
+
+
+def _fallos_de(j, host):
+    """Fallas acumuladas de un PC en un trabajo (para el bloqueo estilo Flamenco)."""
+    total = 0
+    for f in j["frames"].values():
+        for x in (f.get("fallos") or []):
+            if x.get("nodo") == host:
+                total += 1
+    return total
+
+
+def registrar_fallo(j, num, host, motivo):
+    """Fallo blando: el frame vuelve a la cola y el PC que reincide se aparta del trabajo.
+
+    Copiado de Flamenco: el frame solo se da por error cuando fallaron varios PCs
+    distintos (SOFTFAIL_MAX) o cuando acumula TOTAL_FALLOS_MAX intentos; un PC con
+    BLOCKLIST_THRESHOLD fallas en el mismo trabajo deja de recibir frames de ese
+    trabajo (sigue disponible para los siguientes).
+    """
+    f = j["frames"].get(num)
+    if not f or f["estado"] == "completado":
+        return None
+    host = host or f.get("nodo") or "?"
+    fallos = f.setdefault("fallos", [])
+    fallos.append({"nodo": host, "motivo": str(motivo)[:200], "ts": time.time()})
+    f["intentos"] = f.get("intentos", 0) + 1
+    f["detalle"] = str(motivo)[:200]
+    f["nodo"] = None
+    f["inicio_ts"] = 0
+
+    bloq = j.setdefault("bloqueados", {})
+    if host not in bloq and _fallos_de(j, host) >= BLOCKLIST_THRESHOLD:
+        bloq[host] = {"motivo": str(motivo)[:120], "ts": time.time()}
+        log_evento("warn", "Nodo %s bloqueado en este trabajo (%d fallas)" %
+                   (host, _fallos_de(j, host)))
+
+    distintos = sorted({x["nodo"] for x in fallos})
+    if len(distintos) >= SOFTFAIL_MAX or len(fallos) >= TOTAL_FALLOS_MAX:
+        f["estado"] = "error"
+        f["detalle"] = "fallo en %d PC(s) (%s): %s" % (
+            len(distintos), ", ".join(distintos), str(motivo)[:120])
+        log_evento("err", "Frame %s pasa a error: fallo en %s" % (num, ", ".join(distintos)))
+    else:
+        f["estado"] = "pendiente"
+        log_evento("warn", "Frame %s devuelto a la cola (%s fallo: %s)" %
+                   (num, host, str(motivo)[:120]))
+    guardar_estado()
+    return f["estado"]
+
+
+def _hosts_compatibles(j):
+    """Hostnames registrados que pueden renderizar este trabajo."""
+    out = set()
+    ver = j.get("version", "auto")
+    for h, n in nodos.items():
+        if not n.get("registrado"):
+            continue
+        if j["software"] == "blender":
+            if ver in ("auto", "", None):
+                if n.get("blender"):
+                    out.add(h)
+            elif ver in (n.get("blenders") or {}):
+                out.add(h)
+        else:
+            if ver in ("auto", "", None):
+                if n.get("maya"):
+                    out.add(h)
+            elif ver in (n.get("mayas") or {}):
+                out.add(h)
+    return out
+
+
+def _desbloquear_si_todos(j):
+    """Si nadie puede tomar frames de este trabajo, la lista de bloqueo se limpia."""
+    bloq = j.get("bloqueados") or {}
+    if not bloq:
+        return
+    if not any(f["estado"] == "pendiente" for f in j["frames"].values()):
+        return
+    compat = _hosts_compatibles(j)
+    if compat and not (compat - set(bloq)):
+        j["bloqueados"] = {}
+        log_evento("warn", "Todos los equipos compatibles estaban bloqueados; se limpia la lista")
 
 
 def liberar_huerfanos(ahora):
@@ -724,15 +838,7 @@ def liberar_huerfanos(ahora):
         n = nodos.get(f.get("nodo") or "")
         if n and (ahora - n.get("ultimo", 0)) <= 60:
             continue
-        f["intentos"] = f.get("intentos", 0) + 1
-        if f["intentos"] >= 2:
-            f["estado"] = "error"
-            f["detalle"] = "nodo desconectado"
-            log_evento("err", "Frame %s perdido: %s no responde" % (num, f.get("nodo")))
-        else:
-            f["estado"] = "pendiente"
-            log_evento("warn", "Frame %s liberado (%s desconectado)" % (num, f.get("nodo")))
-        guardar_estado()
+        registrar_fallo(trabajo, num, f.get("nodo"), "nodo desconectado")
 
 
 def planificador():
@@ -742,6 +848,7 @@ def planificador():
         with lock:
             if trabajo and not pausado:
                 liberar_huerfanos(time.time())
+                _desbloquear_si_todos(trabajo)
             if trabajo:
                 r = resumen_de(trabajo)
                 if r["terminado"]:
@@ -778,6 +885,10 @@ def asignar(hostname):
             return {"estado": "esperar", "motivo": "en_pausa" if pausado else "sin_trabajo"}
         if nodo.get("pausado"):
             return {"estado": "esperar", "motivo": "nodo_pausado"}
+        bloq = trabajo.setdefault("bloqueados", {})
+        if hostname in bloq:
+            return {"estado": "esperar", "motivo": "bloqueado",
+                    "detalle": bloq[hostname].get("motivo", "")}
 
         sw = trabajo["software"]
         ver = trabajo.get("version", "auto")
@@ -806,15 +917,7 @@ def asignar(hostname):
         timeout = trabajo.get("timeout", 900)
         for num, info in trabajo["frames"].items():
             if info["estado"] == "en_proceso" and ahora - info["inicio_ts"] > timeout:
-                info["intentos"] = info.get("intentos", 0) + 1
-                if info["intentos"] >= 2:
-                    info["estado"] = "error"
-                    info["detalle"] = "sin respuesta en %s s" % timeout
-                    log_evento("err", "Frame %s sin respuesta, marcado como error" % num)
-                else:
-                    info["estado"] = "pendiente"
-                    log_evento("warn", "Frame %s no respondio, vuelve a la cola" % num)
-                guardar_estado()
+                registrar_fallo(trabajo, num, info.get("nodo"), "sin respuesta en %s s" % timeout)
 
         for num, info in sorted(trabajo["frames"].items()):
             if info["estado"] == "pendiente":
@@ -1311,8 +1414,10 @@ class Handler(BaseHTTPRequestHandler):
                     for n in range(fin_anterior + 1, nuevo_fin + 1):
                         j["frames"].setdefault(n, {"estado": "pendiente", "nodo": None,
                                                    "inicio_ts": 0, "fin_ts": 0,
-                                                   "intentos": 0, "detalle": "", "archivo": ""})
+                                                   "intentos": 0, "detalle": "", "archivo": "",
+                                                   "fallos": []})
                     j["fin"] = nuevo_fin
+                    j["bloqueados"] = {}
                     if donde in ("ultimo", "historial"):
                         historial[:] = [x for x in historial if x["id"] != jid]
                         j["cancelado"] = False
@@ -1387,8 +1492,9 @@ class Handler(BaseHTTPRequestHandler):
                     f = j["frames"].get(int(num))
                     if f and f["estado"] in ("error", "completado", "pendiente"):
                         f.update(estado="pendiente", nodo=None, inicio_ts=0, fin_ts=0,
-                                 intentos=0, detalle="")
+                                 intentos=0, detalle="", fallos=[])
                         n_ok += 1
+                j["bloqueados"] = {}
                 guardar_estado()
             log_evento("info", "Reintentando %d frame(s) de %s" % (n_ok, os.path.basename(j["archivo"])))
             self._texto("Reintentando %d frame(s)." % n_ok)
@@ -1519,14 +1625,15 @@ class Handler(BaseHTTPRequestHandler):
             datos = json.loads(self._cuerpo(largo).decode("utf-8"))
             frame = int(datos.get("frame", 0))
             jid = datos.get("job_id", "")
+            host = datos.get("hostname", "?")
+            estado = None
             with lock:
                 j, _ = buscar_job(jid)
                 if j and frame in j["frames"] and j["frames"][frame]["estado"] != "completado":
-                    j["frames"][frame]["estado"] = "error"
-                    j["frames"][frame]["detalle"] = str(datos.get("detalle", ""))[:400]
-                    guardar_estado()
-            log_evento("err", "Frame %s fallo en %s: %s" %
-                       (frame, datos.get("hostname"), str(datos.get("detalle"))[:160]))
+                    estado = registrar_fallo(j, frame, host, datos.get("detalle", "error"))
+            log_evento("err" if estado == "error" else "warn",
+                       "Frame %s fallo en %s: %s" %
+                       (frame, host, str(datos.get("detalle"))[:160]))
             self._texto("OK")
             return
 

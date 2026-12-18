@@ -18,6 +18,7 @@ import tempfile
 import threading
 import time
 import traceback
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -37,6 +38,11 @@ LOG_ARCHIVO = os.path.join(BASE, "agente.log")
 CARPETA_CACHE = os.path.abspath(os.environ.get("RENDERFARM_CACHE")
                                 or os.path.join(BASE, "cache_agente"))
 os.makedirs(CARPETA_CACHE, exist_ok=True)
+# Cola offline: un frame ya renderizado se guarda aqui hasta que el maestro lo
+# confirme. Si el maestro se cae o cambia de IP, el render no se pierde.
+CARPETA_PENDIENTES = os.path.join(CARPETA_CACHE, "pendientes")
+MAX_PENDIENTES = 30
+REINTENTO_PENDIENTE = int(os.environ.get("RENDERFARM_PENDIENTE_REINTENTO", "8"))
 
 HOSTNAME = (os.environ.get("RENDERFARM_NAME") or socket.gethostname()).split(".")[0].upper()
 TIMEOUT_RENDER = int(os.environ.get("RENDERFARM_RENDER_TIMEOUT", "0"))  # 0 = usar el del trabajo
@@ -309,7 +315,7 @@ def limpiar_cache(conservar=None):
             continue
         if conservar and os.path.abspath(ruta) == os.path.abspath(conservar):
             continue
-        if os.path.basename(ruta) in ("blender",):
+        if os.path.basename(ruta) in ("blender", "pendientes"):
             continue
         liberado += tam_carpeta(ruta)
         shutil.rmtree(ruta, ignore_errors=True)
@@ -319,7 +325,7 @@ def limpiar_cache(conservar=None):
         while tam_carpeta(CARPETA_CACHE) > limite:
             candidatos = [os.path.join(CARPETA_CACHE, d) for d in os.listdir(CARPETA_CACHE)
                           if os.path.isdir(os.path.join(CARPETA_CACHE, d))
-                          and d != "blender"
+                          and d not in ("blender", "pendientes")
                           and (not conservar or os.path.abspath(os.path.join(CARPETA_CACHE, d)) != os.path.abspath(conservar))]
             if not candidatos:
                 break
@@ -965,7 +971,7 @@ def subir_preview(url_base, ruta_jpg, tarea, intentos=2):
     return None
 
 
-def subir(url_base, ruta_img, tarea, intentos=3):
+def subir(url_base, ruta_img, tarea, intentos=3, timeout=300):
     """Un microcorte de LAN no debe costar un frame ya renderizado."""
     tam = os.path.getsize(ruta_img)
     ultimo = None
@@ -980,7 +986,7 @@ def subir(url_base, ruta_img, tarea, intentos=3):
                              "X-Frame": str(tarea["frame"]),
                              "X-Filename": os.path.basename(ruta_img),
                              "X-Hostname": HOSTNAME})
-                with urllib.request.urlopen(req, timeout=300) as r:
+                with urllib.request.urlopen(req, timeout=timeout) as r:
                     return r.read()
         except Exception as e:
             ultimo = e
@@ -1002,6 +1008,101 @@ def reportar_error(url_base, tarea, detalle):
         urllib.request.urlopen(req, timeout=10).read()
     except Exception:
         pass
+
+
+# ------------------------------------------------- cola offline (estilo Flamenco)
+def pendientes_total():
+    if not os.path.isdir(CARPETA_PENDIENTES):
+        return 0
+    return sum(1 for d in os.listdir(CARPETA_PENDIENTES)
+               if os.path.isfile(os.path.join(CARPETA_PENDIENTES, d, "meta.json")))
+
+
+def _podar_pendientes():
+    """No acumular renders huerfanos: si pasa del tope, se van los mas viejos."""
+    try:
+        dirs = [os.path.join(CARPETA_PENDIENTES, d) for d in os.listdir(CARPETA_PENDIENTES)]
+        dirs = [d for d in dirs if os.path.isdir(d)]
+        while len(dirs) > MAX_PENDIENTES:
+            viejo = min(dirs, key=os.path.getmtime)
+            shutil.rmtree(viejo, ignore_errors=True)
+            dirs.remove(viejo)
+            log("[AVISO] cola local llena: descarto el frame guardado mas viejo")
+    except OSError:
+        pass
+
+
+def pendiente_crear(img, tarea):
+    """Guarda imagen + preview en disco hasta que el maestro confirme la subida."""
+    os.makedirs(CARPETA_PENDIENTES, exist_ok=True)
+    clave = "%s_%05d" % (re.sub(r"[^A-Za-z0-9_-]", "_", str(tarea["job_id"])), int(tarea["frame"]))
+    carpeta = os.path.join(CARPETA_PENDIENTES, clave)
+    shutil.rmtree(carpeta, ignore_errors=True)
+    os.makedirs(carpeta, exist_ok=True)
+    nombre = os.path.basename(img)
+    destino = os.path.join(carpeta, nombre)
+    try:
+        shutil.move(img, destino)
+    except Exception:
+        shutil.copy2(img, destino)
+    meta = {"job_id": tarea["job_id"], "frame": tarea["frame"], "archivo": nombre,
+            "ts": time.time()}
+    try:
+        jpg = os.path.join(carpeta, "preview_%04d.jpg" % int(tarea["frame"]))
+        if generar_preview(destino, jpg):
+            meta["preview"] = os.path.basename(jpg)
+    except Exception as e:
+        log("[AVISO] sin preview del frame %s: %s" % (tarea.get("frame"), e))
+    with open(os.path.join(carpeta, "meta.json"), "w", encoding="utf-8") as f:
+        json.dump(meta, f)
+    _podar_pendientes()
+    return carpeta
+
+
+def enviar_pendientes(url_base, timeout=20):
+    """Reintenta los frames guardados. Devuelve cuantos quedan sin subir. Nunca lanza."""
+    if not os.path.isdir(CARPETA_PENDIENTES):
+        return 0
+    try:
+        for clave in sorted(os.listdir(CARPETA_PENDIENTES)):
+            carpeta = os.path.join(CARPETA_PENDIENTES, clave)
+            ruta_meta = os.path.join(carpeta, "meta.json")
+            if not os.path.isfile(ruta_meta):
+                continue
+            try:
+                with open(ruta_meta, encoding="utf-8") as f:
+                    meta = json.load(f)
+            except (OSError, ValueError):
+                continue
+            tarea = {"job_id": meta.get("job_id"), "frame": meta.get("frame")}
+            img = os.path.join(carpeta, meta.get("archivo") or "")
+            if not meta.get("archivo") or not os.path.isfile(img):
+                shutil.rmtree(carpeta, ignore_errors=True)
+                continue
+            try:
+                subir(url_base, img, tarea, intentos=1, timeout=timeout)
+            except urllib.error.HTTPError as e:
+                if e.code == 404:
+                    log("[AVISO] frame %s descartado: el maestro ya no tiene ese trabajo"
+                        % meta.get("frame"))
+                    shutil.rmtree(carpeta, ignore_errors=True)
+                    continue
+                return pendientes_total()
+            except Exception:
+                return pendientes_total()
+            prev = meta.get("preview")
+            if prev:
+                ruta_jpg = os.path.join(carpeta, prev)
+                if os.path.isfile(ruta_jpg):
+                    try:
+                        subir_preview(url_base, ruta_jpg, tarea, intentos=1)
+                    except Exception:
+                        pass
+            shutil.rmtree(carpeta, ignore_errors=True)
+            log("[ENVIADO] frame %s subido desde la cola local" % meta.get("frame"))
+    except Exception as e:
+        log("[AVISO] cola local: %s" % e)
+    return pendientes_total()
 
 
 def main():
@@ -1035,8 +1136,18 @@ def main():
     ultimo_registro = 0
     fallos = 0
     carpeta_actual = ""
+    ultimo_envio_pend = 0
 
     while True:
+        # Lo que quedo sin subir de un corte anterior sale antes de pedir mas trabajo.
+        if pendientes_total() and time.time() - ultimo_envio_pend > REINTENTO_PENDIENTE:
+            ultimo_envio_pend = time.time()
+            try:
+                quedan = enviar_pendientes(url_base)
+                if quedan:
+                    log("[AVISO] %d frame(s) esperando subir (el maestro no responde)" % quedan)
+            except Exception:
+                pass
         aviso = MAESTRO_ANUNCIADO.get("url")
         if aviso and aviso != url_base and (time.time() - MAESTRO_ANUNCIADO.get("ts", 0)) < 180:
             if info_maestro(aviso, 2.0) is not None:
@@ -1072,7 +1183,7 @@ def main():
 
         if tarea.get("estado") != "renderizar":
             motivo = tarea.get("motivo")
-            if motivo in ("nodo_pausado", "en_pausa"):
+            if motivo in ("nodo_pausado", "en_pausa", "bloqueado"):
                 time.sleep(3)
             elif motivo == "preparando_software":
                 log("[ESPERA] preparando %s %s para este PC..." %
@@ -1110,13 +1221,11 @@ def main():
             escena = descargar_escena(url_base, tarea["job_id"], tarea["nombre_archivo"],
                                       tarea.get("tamano"), tarea.get("hash"))
             img, tmp = renderizar(url_base, tarea, escena)
-            subir(url_base, img, tarea)
-            try:
-                jpg = os.path.join(tmp or CARPETA_CACHE, "preview_%04d.jpg" % int(frame))
-                if generar_preview(img, jpg):
-                    subir_preview(url_base, jpg, tarea)
-            except Exception as e:
-                log("[AVISO] sin preview del frame %s: %s" % (frame, e))
+            pendiente_crear(img, tarea)
+            quedan = enviar_pendientes(url_base)
+            if quedan:
+                log("[AVISO] frame %s guardado en la cola local (%d pendiente(s)); "
+                    "se sube solo cuando el maestro responda" % (frame, quedan))
             log("[LISTO] frame %s en %.1f s - %s" % (frame, time.time() - inicio,
                                                      os.path.basename(img)))
         except Cancelado:

@@ -1267,7 +1267,8 @@ function pintarStrip(t){
     var f = t.frames[j], c = S.celdas[j];
     var clase = f[1] === 'ok' ? 'cell ok' : f[1] === 'run' ? 'cell run' : f[1] === 'err' ? 'cell err' : 'cell';
     if(c.className !== clase) c.className = clase;
-    var tit = 'Frame ' + f[0] + (f[2] ? ' · ' + f[2] : '') + (f[1] === 'err' ? ' · error' : '');
+    var tit = 'Frame ' + f[0] + (f[2] ? ' · ' + f[2] : '') + (f[1] === 'err' ? ' · error' : '')
+      + (f[4] ? ' · falló ' + f[4] + (f[4] === 1 ? ' vez' : ' veces') : '');
     if(c.title !== tit) c.title = tit;
   }
 }

@@ -162,12 +162,20 @@ REGLAS IMPORTANTES
 - El agente borra el temporal de cada frame al subirlo y limpia escenas
   viejas: no llena el disco del alumno. Tope configurable con
   RENDERFARM_CACHE_GB (por defecto 8 GB).
+- Si el maestro se cae justo cuando un frame termina, el agente guarda la
+  imagen en cache_agente\pendientes y la sube sola cuando el maestro
+  vuelve: un corte no cuesta un render. Guarda hasta 30 frames; los mas
+  viejos se descartan si se llena.
 - Timeout por frame configurable al crear el trabajo. Si un nodo deja de
   dar senal, su frame se libera en ~60 s; si el agente se reinicia, su
   frame se libera al instante.
 - Cancelar detiene el render en los PCs en 2-4 segundos (el agente vigila
   el trabajo y mata Blender/Maya).
-- Los frames con error no se reintentan solos: usa "Reintentar errores".
+- Si un frame falla, vuelve a la cola para que lo tome otro PC: no se
+  marca error hasta que fallan 3 PCs distintos (o 4 intentos en total).
+  Un PC que falla 3 veces en el mismo trabajo se aparta solo de ese
+  trabajo (sigue disponible para los siguientes). "Reintentar errores"
+  limpia todo y arranca de nuevo.
 - No hay contrasena: es una herramienta de sala, no para Internet.
 
 
@@ -204,4 +212,8 @@ MODO DIAGNOSTICO
 RENDERFARM_SIN_UDP=1 desactiva el broadcast para probar el escaneo.
 RENDERFARM_CACHE_GB ajusta el tope de cache del agente.
 RENDERFARM_RENDER_TIMEOUT fuerza un timeout fijo (0 = el del trabajo).
+RENDERFARM_SOFTFAIL_MAX  PCs distintos que deben fallar un frame (3).
+RENDERFARM_BLOCKLIST     fallas de un PC en un trabajo para apartarlo (3).
+RENDERFARM_PENDIENTE_REINTENTO  cada cuantos segundos el agente reintenta
+                                 subir lo que quedo en la cola local (8).
 ========================================================================
